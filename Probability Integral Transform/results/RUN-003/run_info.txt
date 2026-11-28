@@ -1,0 +1,12 @@
+v3.3 (M-02)
+RUN-003
+code_sha256=7a10a54d18559bf81b5e81469d74667c38097793edd6fb3857f5dfb637daf72b
+data=2026-10-21 09:30 → 2026-11-25 15:59 days=24
+specs={'Normal': {'mean': 'AR', 'dist': 'normal', 'innov': 'normal'}, 't': {'mean': 'AR', 'dist': 't', 'innov': 't'}, 'FHS': {'mean': 'AR', 'dist': 'normal', 'innov': 'fhs'}}
+u_metodo=resid
+U-shape (libre/param/resid) tamaños correctos y sin warnings: True
+wf_df_a ≥ 2,000 obs (cada especificación): True
+wf_df_b ≥ 8,000 obs (cada especificación): True
+Kupiec/Christoffersen p finitos: True
+Synthetic gate t y FHS: KS p > 0.05: True
+Chequeo de potencia: Normal rechazado sobre datos t: True

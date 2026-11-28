@@ -1,0 +1,32 @@
+# Probability Integral Transform — git policy (D-018)
+
+# --- Secrets: never versioned (D-010) ---
+.env
+.env.*
+*.pem
+*.key
+
+# --- Environment and tooling ---
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+.pytest_cache/
+
+# --- Scratch runs ---
+notebooks/_dry*.ipynb
+results/DRY/
+
+# --- Raw / heavy data: never versioned (the bars live in PostgreSQL) ---
+data/
+*.pkl
+*.parquet
+*.feather
+*.h5
+
+# --- Evidence: versioned ---
+# The repo-root .gitignore ignores *.csv and *.png everywhere. The result tables (summaries,
+# a few KB each) and figures cited by docs/results.md are re-included here so every finding
+# can be traced to a committed file. Keep any single CSV under ~1 MB; bigger outputs belong
+# outside git.
+!results/**/*.csv
+!results/**/*.png

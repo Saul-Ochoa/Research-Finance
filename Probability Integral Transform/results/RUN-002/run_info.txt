@@ -1,0 +1,9 @@
+v3.2 (Phase 0)
+RUN-002
+code_sha256=1eb5a70ef04a14243781ba7be69040d057d6d6a67125ce5e6274aacb6ef59494
+data=2026-10-21 09:30 → 2026-11-25 15:59 days=24
+calibrar_u_shape h=5 y h=30 sin warnings: True
+wf_df_a ≥ 2,000 obs: True
+wf_df_b ≥ 8,000 obs: True
+Kupiec/Christoffersen p finitos (a y b): True
+Synthetic gate KS p > 0.05: True

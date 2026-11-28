@@ -1,0 +1,720 @@
+# Results and findings
+
+Findings are append-only (`F-xxx`). Each one states the run it comes from. A later run that
+changes a conclusion adds a new entry that supersedes the old one. Old entries are not edited.
+
+## Run log
+
+| Run | Date | Notebook version | Ticker | Data range | Notes |
+|-----|------|------------------|--------|------------|-------|
+| RUN-001 | 2026-11-25 data (documented 2026-11-27) | v3.1 | NVDA | 2026-10-21 → 2026-11-25, 24 days, 9,360 bars | Walk-forward broken (R-01, R-02) |
+| RUN-002 | 2026-11-27 12:59 | v3.2 (Phase 0), code SHA-256 `1eb5a70ef04a1424…` | NVDA | same 24 days, `market_session='REGULAR'`, 390 bars/day | First valid calibration report. Tables in `results/RUN-002/` |
+| RUN-003 | 2026-11-27 16:29 | v3.3 (M-02), code SHA-256 `7a10a54d18559bf8…` | NVDA | same 24 days | Normal vs t vs FHS, AR(1) mean, parametric U-shape (D-011…D-013). Tables in `results/RUN-003/`. Ablation: `scripts/ablation_run003.py` |
+| RUN-004 | 2026-11-27 20:45 | v3.4 (M-02 + M-03), code SHA-256 `141a37d1038a51cc…` | NVDA | same 24 days, one isolated print repaired (D-017) | Zero mean (D-014), overnight gap in the opening layer (D-015), expanding-window layer (D-016). Tables in `results/RUN-004/`. F-012, F-013 |
+
+## RUN-001 — single-day visual backtest, 2026-11-25 open
+
+Origin: 09:30 bar, `S0 = $142.75`. Model: EGARCH(1,1), Gaussian. U-shape `[3.75, 2.74, 2.03,
+2.46, 1.33]`.
+
+| Min | Time | Close real | PIT close | High real | PIT high | Low real | PIT low |
+|-----|------|-----------|-----------|-----------|----------|----------|---------|
+| +1 | 09:31 | 142.45 | 16.01 % | 142.98 | 37.78 % | 141.77 | **0.93 %** |
+| +2 | 09:32 | 143.56 | 97.10 % | 143.62 | 93.65 % | 142.34 | 36.42 % |
+| +3 | 09:33 | 142.48 | 28.58 % | 143.56 | 87.83 % | 142.36 | 37.81 % |
+| +4 | 09:34 | 142.13 | 14.84 % | 142.60 | 20.98 % | 141.80 | 11.43 % |
+| +5 | 09:35 | 141.81 | 7.97 % | 142.23 | 11.31 % | 141.64 | 8.42 % |
+
+## Findings
+
+**F-001 (RUN-001): No calibration statement can be made yet.** The walk-forward produced 0
+observations (R-01, R-02), so Kupiec and Christoffersen were never run. The final message ("need
+≥ 3 days") is wrong: 24 days were available. The table above is 5 overlapping PITs from one day.
+It has no statistical power.
+
+**F-002 (RUN-001): The single-day PITs suggest the opening range is too narrow.** At 09:31 the
+realized bar range was $1.21 (0.85 % of price), and the realized low fell at the 0.93rd percentile
+of simulated lows. This matches the expected effect of R-03 (opening σ understated by about 1.9×),
+R-04 (no seasonality in the closes) and R-06 (discrete-monitoring bias). It is one observation.
+Treat it as a hypothesis to test after Phase 0, not as a result.
+
+**F-003 (RUN-001): The EGARCH fit is highly persistent, with weak leverage.** β = 0.986 per
+minute gives a half-life of about 49 minutes. γ = −0.030 is small. The Ljung-Box test on z² at lag
+10 does not reject (p = 0.093), so the volatility filter removes most first-order ARCH effects
+inside the 3-day window. The annualized σ ≈ 80.7 % is high for NVDA. That number is in line with
+an elevated-volatility period, but we have not checked it against other estimates.
+
+**F-004 (RUN-001): The data are clean at the microstructure level.** Only 0.51 % of the
+training returns are zero, far below the 20 % warning threshold. Two returns were removed by the
+overnight-gap filter (3 days → 2 overnight gaps), as expected.
+
+---
+
+## RUN-002 — Phase 0 (first valid calibration report)
+
+**Setup common to F-005 … F-009**
+
+| Item | Value |
+|------|-------|
+| Notebook | `notebooks/modelo1.ipynb` v3.2 (Phase 0). Code SHA-256 `1eb5a70ef04a14243781ba7be69040d057d6d6a67125ce5e6274aacb6ef59494` (hash of code cells, printed by the last cell). The repo HEAD `e916107` does not track this folder |
+| Baseline notebook | `notebooks/archive/modelo1_v3.1.ipynb`, file SHA-256 `ee2547a3…5e1f72` |
+| Data | NVDA, `public.stock_bars_1m`, `market_session='REGULAR'`, 2026-10-21 09:30 → 2026-11-25 15:59, 24 days × 390 bars = 9,360 |
+| Walk-forward | Test days 3…24 (22 days). Train on the previous 2 days, one fit per test day, then σ_t filtered forward with fixed parameters (`arch .fix()`) |
+| Model | EGARCH(1,1) Gaussian with GARCH(1,1) fallback (sign rule, D-004). On real data: 14 days EGARCH, 8 days GARCH. 26 fit warnings were captured and counted, none raised |
+| U-shape | Volatility factor f_m for m = 1…30 (09:31–10:00), f = 1 after 10:00. Variance × f², returns × f (I-03). Clip [1, 4] kept (D-005). The clip binds often: 4.0 in 39 of the 110 day×minute cells for m = 1…5 and 1.0 in 8 |
+| D-008a | Cumulative `ln(P_{o+h}/P_o)`, h = 1…30. Origins every 15 min, 09:30…15:15 (24/day) → 528 origins × 30 = **15,840 obs**. 10,000 simulations, `cumsum` of per-minute draws. High/low PITs come from the 20-step bridge |
+| D-008b | 1-step `ln(P_{t+1}/P_t)`, origin every minute 09:30…15:58 → **8,558 obs**. Exact PIT `Φ(r_t / (σ_t·f_m))` |
+| Benchmark (E-05a) | σ constant = std of each test day's 2-day training returns. Close only: `Φ(r_cum / (σ√h))` and `Φ(r/σ)`. No U-shape |
+| Interval | Central 95 %: hit ⇔ PIT < 0.025 or > 0.975 |
+| Tests | Kupiec POF in logs (`x = 0` or `x = n` → LR 0, p 1). Christoffersen IND on the time-ordered sequence. KS against U(0,1). Holm across the 30 horizons. "⚠️ inestable" if > 20 % of days reject Kupiec at 5 % |
+
+<a id="f-005"></a>
+
+### F-005 — Walk-forward before Phase 0 (baseline)
+
+The v3.1 code was re-run on the same data on 2026-11-27, unchanged except for the `.env` path.
+
+| Variant | Obs | Days used | Hit rate (nominal 5 %) | Kupiec LR / p | Christoffersen LR / p |
+|---------|-----|-----------|------------------------|---------------|-----------------------|
+| v3.1 as-is | **0** | 0 of 22 (all skipped by R-01) | — | not run | not run |
+| v3.1 with R-01 fixed only | 660 | 22 | **76.7 %** (h=1: 31.8 %, h=5: 68.2 %, h=15: 86.4 %, h=30: 72.7 %) | **LR = ∞** / p = 0 (R-12 underflow) | 242.5 / 0 |
+
+Fixing R-01 alone makes the backtest run, but it rejects for the wrong reason. Per-minute
+simulated returns are compared with cumulative realized returns (R-02), and the Kupiec product
+underflows (R-12). This confirms both defects on real data. Supersedes F-001.
+
+<a id="f-006"></a>
+
+### F-006 — D-008a, cumulative return, EGARCH + U-shape (after Phase 0)
+
+**Close, per horizon** (n = 528 per horizon. p-values raw unless marked Holm):
+
+| h | hits | hit rate | Kupiec p | Kupiec p (Holm) | Christ. p | KS D | KS p | KS p (Holm) | days Kupiec-rej. | status |
+|---|------|----------|----------|-----------------|-----------|------|------|-------------|------------------|--------|
+| 1 | 35 | 0.0663 | 0.1012 | 1.0000 | 0.8159 | 0.0602 | 0.0418 | 0.0725 | 9.1 % | ok |
+| 2 | 29 | 0.0549 | 0.6091 | 1.0000 | 0.0660 | 0.0845 | 0.0010 | 0.0094 | 4.5 % | ok |
+| 3 | 27 | 0.0511 | 0.9050 | 1.0000 | 0.7191 | 0.0714 | 0.0087 | 0.0525 | 4.5 % | ok |
+| 4 | 23 | 0.0436 | 0.4880 | 1.0000 | 0.1473 | 0.0864 | 0.0007 | 0.0084 | 4.5 % | ok |
+| 5 | 23 | 0.0436 | 0.4880 | 1.0000 | 0.1473 | 0.0990 | 0.0001 | 0.0008 | 4.5 % | ok |
+| 6 | 26 | 0.0492 | 0.9362 | 1.0000 | 0.5348 | 0.0674 | 0.0158 | 0.0725 | 4.5 % | ok |
+| 7 | 17 | 0.0322 | 0.0452 | 1.0000 | 0.2870 | 0.0787 | 0.0027 | 0.0219 | 0.0 % | ok |
+| 8 | 24 | 0.0455 | 0.6267 | 1.0000 | 0.9248 | 0.0873 | 0.0006 | 0.0078 | 4.5 % | ok |
+| 9 | 23 | 0.0436 | 0.4880 | 1.0000 | 0.1473 | 0.0853 | 0.0009 | 0.0094 | 4.5 % | ok |
+| 10 | 23 | 0.0436 | 0.4880 | 1.0000 | 0.9968 | 0.0852 | 0.0009 | 0.0094 | 0.0 % | ok |
+| 11 | 26 | 0.0492 | 0.9362 | 1.0000 | 0.5348 | 0.0680 | 0.0145 | 0.0725 | 0.0 % | ok |
+| 12 | 24 | 0.0455 | 0.6267 | 1.0000 | 0.9248 | 0.0730 | 0.0068 | 0.0479 | 0.0 % | ok |
+| 13 | 18 | 0.0341 | 0.0758 | 1.0000 | 0.1399 | 0.0654 | 0.0210 | 0.0725 | 0.0 % | ok |
+| 14 | 18 | 0.0341 | 0.0758 | 1.0000 | 0.6390 | 0.0679 | 0.0146 | 0.0725 | 0.0 % | ok |
+| 15 | 27 | 0.0511 | 0.9050 | 1.0000 | 0.2023 | 0.1021 | 0.0000 | 0.0005 | 0.0 % | ok |
+| 16 | 27 | 0.0511 | 0.9050 | 1.0000 | 0.2023 | 0.1007 | 0.0000 | 0.0006 | 4.5 % | ok |
+| 17 | 23 | 0.0436 | 0.4880 | 1.0000 | 0.0854 | 0.1127 | 0.0000 | 0.0001 | 4.5 % | ok |
+| 18 | 22 | 0.0417 | 0.3663 | 1.0000 | 0.0663 | 0.1082 | 0.0000 | 0.0002 | 0.0 % | ok |
+| 19 | 21 | 0.0398 | 0.2642 | 1.0000 | 0.0505 | 0.1155 | 0.0000 | 0.0000 | 0.0 % | ok |
+| 20 | 20 | 0.0379 | 0.1826 | 1.0000 | 0.2116 | 0.1067 | 0.0000 | 0.0002 | 0.0 % | ok |
+| 21 | 24 | 0.0455 | 0.6267 | 1.0000 | 0.1083 | 0.1081 | 0.0000 | 0.0002 | 4.5 % | ok |
+| 22 | 22 | 0.0417 | 0.3663 | 1.0000 | 0.0012 | 0.1122 | 0.0000 | 0.0001 | 0.0 % | ok |
+| 23 | 21 | 0.0398 | 0.2642 | 1.0000 | 0.0071 | 0.1072 | 0.0000 | 0.0002 | 4.5 % | ok |
+| 24 | 16 | 0.0303 | 0.0255 | 0.7651 | 0.5021 | 0.1200 | 0.0000 | 0.0000 | 0.0 % | ok |
+| 25 | 17 | 0.0322 | 0.0452 | 1.0000 | 0.5694 | 0.1188 | 0.0000 | 0.0000 | 0.0 % | ok |
+| 26 | 20 | 0.0379 | 0.1826 | 1.0000 | 0.0377 | 0.1006 | 0.0000 | 0.0006 | 0.0 % | ok |
+| 27 | 19 | 0.0360 | 0.1206 | 1.0000 | 0.0276 | 0.1106 | 0.0000 | 0.0001 | 4.5 % | ok |
+| 28 | 17 | 0.0322 | 0.0452 | 1.0000 | 0.0137 | 0.1150 | 0.0000 | 0.0000 | 4.5 % | ok |
+| 29 | 22 | 0.0417 | 0.3663 | 1.0000 | 0.0663 | 0.1222 | 0.0000 | 0.0000 | 4.5 % | ok |
+| 30 | 20 | 0.0379 | 0.1826 | 1.0000 | 0.0047 | 0.1268 | 0.0000 | 0.0000 | 4.5 % | ok |
+
+**Summary by variable** (30 horizons each):
+
+| Variable | Mean hit rate (range) | Kupiec rej. raw / Holm | Christoffersen rej. | KS rej. raw / Holm | KS D range | ⚠️ inestable |
+|----------|-----------------------|------------------------|---------------------|--------------------|------------|--------------|
+| Close | 0.0426 (0.0303–0.0663) | 4 / **0** | 6 | 30 / **24** | 0.060–0.127 | 0 |
+| High | 0.0443 (0.0322–0.0833) | 2 / 1 | 3 | 29 / **29** | 0.044–0.129 | 0 |
+| Low | 0.0443 (0.0322–0.0663) | 1 / 0 | 9 | 28 / **23** | 0.050–0.125 | 0 |
+
+**Reading.**
+
+- *Coverage passes:* 95 % interval coverage is not rejected at any horizon after Holm for the
+  close, and only once for the high.
+- *Uniformity fails:* KS rejects at most horizons for close, high and low.
+- *Shape (`results/RUN-002/pit_real.png`):* the PIT histograms are **hump-shaped**. There is too
+  much mass in 0.3–0.6, the upper tail is thin, and from h ≈ 5 the hit rates sit below 5 %. A
+  Gaussian forecast with roughly the right variance does this when the realized distribution is
+  more peaked with fatter tails.
+- *Asymmetry:* the upper-tail deficit, seen in the close and also in the high, points to a
+  negative realized drift over the sample that the zero-mean model does not have.
+- *Caveat on long horizons:* for h > 15, consecutive 15-minute origins overlap, so KS and
+  Christoffersen are liberal there. The synthetic gate (F-009) also shows hit rates of about 3–4 %
+  at long horizons. Sub-5 % hit rates alone are not evidence against the model.
+
+<a id="f-007"></a>
+
+### F-007 — D-008b, 1-step return, rolling origins every minute (after Phase 0)
+
+| Model | Segment | n | hits | hit rate | Kupiec LR | Kupiec p | Christ. LR | Christ. p | KS D | KS p | days Kupiec-rej. | status |
+|-------|---------|---|------|----------|-----------|----------|------------|-----------|------|------|------------------|--------|
+| EGARCH + U | all | 8,558 | 372 | 0.0435 | 8.03 | **0.0046** | 0.22 | 0.6402 | 0.0480 | **< 1e-4** | 27.3 % | ⚠️ inestable |
+| EGARCH + U | opening (m ≤ 30) | 660 | 27 | 0.0409 | 1.22 | 0.2692 | 5.18 | 0.0228 | 0.1190 | < 1e-4 | 4.5 % | ok |
+| EGARCH + U | rest (m > 30) | 7,898 | 345 | 0.0437 | 6.92 | 0.0085 | 0.09 | 0.7703 | 0.0453 | < 1e-4 | 13.6 % | ok |
+| σ constant | all | 8,558 | 543 | 0.0634 | 30.14 | < 1e-4 | 187.20 | < 1e-4 | 0.0722 | < 1e-4 | 45.5 % | ⚠️ inestable |
+| σ constant | opening (m ≤ 30) | 660 | 196 | **0.2970** | 419.00 | < 1e-4 | 4.92 | 0.0265 | 0.1500 | < 1e-4 | 86.4 % | ⚠️ inestable |
+| σ constant | rest (m > 30) | 7,898 | 347 | 0.0439 | 6.37 | 0.0116 | 84.51 | < 1e-4 | 0.0863 | < 1e-4 | 59.1 % | ⚠️ inestable |
+
+**Reading.**
+
+- *Independence passes:* EGARCH + U-shape removes the clustering of 1-step hits (Christoffersen
+  p = 0.64 overall).
+- *Opening coverage is fixed:* the U-shape fix brings the opening hit rate to 4.1 %, against
+  29.7 % with σ constant.
+- *The model over-covers, in the wrong shape:* the 1-step intervals are too wide on average
+  (4.35 % hits, Kupiec rejects), and the PIT is hump-shaped (KS D = 0.048). This is the same
+  signature as F-006.
+- *Flagged unstable:* 27 % of days reject Kupiec, which is above the 20 % `FAIL_THRESHOLD`. The
+  walk-forward was not stopped (I-04a).
+- *Remaining dependence at the open:* Christoffersen p = 0.023 in the opening segment.
+
+<a id="f-008"></a>
+
+### F-008 — EGARCH + U-shape vs σ constant
+
+**Close, cumulative (D-008a), per horizon:**
+
+| h | hit EGARCH | Kupiec p EGARCH | KS p EGARCH | hit σ-const | Kupiec p σ-const | KS p σ-const |
+|---|-----------|-----------------|-------------|-------------|------------------|--------------|
+| 1 | 0.0663 | 0.1012 | 0.0418 | 0.0928 | 0.0001 | 0.0044 |
+| 2 | 0.0549 | 0.6091 | 0.0010 | 0.0720 | 0.0293 | 0.0000 |
+| 3 | 0.0511 | 0.9050 | 0.0087 | 0.0871 | 0.0004 | 0.0001 |
+| 4 | 0.0436 | 0.4880 | 0.0007 | 0.0814 | 0.0023 | 0.0000 |
+| 5 | 0.0436 | 0.4880 | 0.0001 | 0.0777 | 0.0068 | 0.0000 |
+| 6 | 0.0492 | 0.9362 | 0.0158 | 0.0701 | 0.0454 | 0.0003 |
+| 7 | 0.0322 | 0.0452 | 0.0027 | 0.0814 | 0.0023 | 0.0001 |
+| 8 | 0.0455 | 0.6267 | 0.0006 | 0.0909 | 0.0001 | 0.0000 |
+| 9 | 0.0436 | 0.4880 | 0.0009 | 0.0909 | 0.0001 | 0.0000 |
+| 10 | 0.0436 | 0.4880 | 0.0009 | 0.0928 | 0.0001 | 0.0001 |
+| 11 | 0.0492 | 0.9362 | 0.0145 | 0.0947 | 0.0000 | 0.0001 |
+| 12 | 0.0455 | 0.6267 | 0.0068 | 0.1061 | 0.0000 | 0.0001 |
+| 13 | 0.0341 | 0.0758 | 0.0210 | 0.0966 | 0.0000 | 0.0026 |
+| 14 | 0.0341 | 0.0758 | 0.0146 | 0.0871 | 0.0004 | 0.0002 |
+| 15 | 0.0511 | 0.9050 | 0.0000 | 0.0833 | 0.0013 | 0.0000 |
+| 16 | 0.0511 | 0.9050 | 0.0000 | 0.0947 | 0.0000 | 0.0000 |
+| 17 | 0.0436 | 0.4880 | 0.0000 | 0.0795 | 0.0040 | 0.0000 |
+| 18 | 0.0417 | 0.3663 | 0.0000 | 0.0833 | 0.0013 | 0.0000 |
+| 19 | 0.0398 | 0.2642 | 0.0000 | 0.0833 | 0.0013 | 0.0000 |
+| 20 | 0.0379 | 0.1826 | 0.0000 | 0.0833 | 0.0013 | 0.0000 |
+| 21 | 0.0455 | 0.6267 | 0.0000 | 0.0814 | 0.0023 | 0.0000 |
+| 22 | 0.0417 | 0.3663 | 0.0000 | 0.0814 | 0.0023 | 0.0000 |
+| 23 | 0.0398 | 0.2642 | 0.0000 | 0.0720 | 0.0293 | 0.0000 |
+| 24 | 0.0303 | 0.0255 | 0.0000 | 0.0777 | 0.0068 | 0.0000 |
+| 25 | 0.0322 | 0.0452 | 0.0000 | 0.0739 | 0.0184 | 0.0000 |
+| 26 | 0.0379 | 0.1826 | 0.0000 | 0.0739 | 0.0184 | 0.0000 |
+| 27 | 0.0360 | 0.1206 | 0.0000 | 0.0739 | 0.0184 | 0.0000 |
+| 28 | 0.0322 | 0.0452 | 0.0000 | 0.0720 | 0.0293 | 0.0000 |
+| 29 | 0.0417 | 0.3663 | 0.0000 | 0.0682 | 0.0686 | 0.0000 |
+| 30 | 0.0379 | 0.1826 | 0.0000 | 0.0795 | 0.0040 | 0.0000 |
+
+**Scoreboard:**
+
+| Test | EGARCH + U-shape | σ constant |
+|------|------------------|------------|
+| D-008a close: mean hit rate | 0.0426 | 0.0828 |
+| D-008a close: Kupiec rejected, raw / Holm (of 30) | 4 / **0** | 29 / **20** |
+| D-008a close: Christoffersen rejected (of 30) | 6 | 24 |
+| D-008a close: KS rejected, raw / Holm (of 30) | 30 / 24 | 30 / 30 |
+| D-008a close: horizons ⚠️ inestable | 0 | 9 |
+| D-008b 1-step: hit rate / Kupiec p | 0.0435 / 0.0046 | 0.0634 / < 1e-4 |
+| D-008b 1-step: Christoffersen p | 0.640 | < 1e-4 |
+| D-008b 1-step: KS D / p | 0.048 / < 1e-4 | 0.072 / < 1e-4 |
+| D-008b opening hit rate | 0.041 | 0.297 |
+
+**Verdict.** **σ constant does not beat EGARCH + U-shape on any test.** EGARCH wins clearly on
+coverage (Kupiec) and independence (Christoffersen), and has lower KS D. Both models fail KS.
+By the trigger rule set for this iteration ("touch M-02/M-03 only if σ constant beats EGARCH"),
+the model is **not broken**. The remaining miscalibration is in the *shape* of the distribution,
+not in its scale or dynamics. Benchmark σ ranged from 0.064 % to 0.361 % per minute across
+training windows: there is a clear volatility regime shift around 2026-11-11. This is why a
+constant σ fails the independence test.
+
+<a id="f-009"></a>
+
+### F-009 — Synthetic check (G-04)
+
+DGP: EGARCH(1,1) Gaussian with ω = −0.037894, α = 0.184917, γ = −0.029763, β = 0.986033 (the
+RUN-001 fit). Same calendar as the real data (24 × 390 bars). Overnight gap N(0, 1 %) outside the
+recursion. Intra-minute high/low come from the same 20-step bridge. Same walk-forward settings as
+F-006/F-007.
+
+| Run | Role | 1-step: hit rate / Kupiec p / Christ. p / KS D / KS p | Close: min KS p (Holm) | High: min KS p (Holm) | Low: min KS p (Holm) | Verdict |
+|-----|------|--------------------------------------------------------|------------------------|-----------------------|----------------------|---------|
+| **GATE**: pure EGARCH, U-shape OFF, parameters fitted per day | **pass/fail** | 0.0542 / 0.0772 / 0.5041 / 0.0057 / **0.9431** | **1.000** | **1.000** | **1.000** | ✅ **PIT uniform** |
+| AUX: same DGP, true parameters (oracle) | separates estimation noise | 0.0492 / 0.7315 / 0.1702 / 0.0079 / 0.6516 | 1.000 | 1.000 | 1.000 | ✅ |
+| DIAG: DGP with known opening U-shape `s(m) = 1 + 2.5·e^{-(m-1)/6}`, U-shape ON | diagnostic only | 0.0508 / 0.7254 / 0.5256 / 0.0119 / 0.1785 | 1.000 | 0.820 | 1.000 | ✅ pooled |
+
+Further detail:
+
+- Gate, D-008a: mean hit rate 0.045 (close), 0.046 (high), 0.044 (low). Kupiec-Holm rejections
+  0/30 for each variable. Raw KS rejections: 0/30 for each variable.
+- Gate model mix: 20 days EGARCH, 2 days GARCH fallback.
+- DIAG, opening segment (m ≤ 30): hit rate 0.033, Kupiec p = 0.037, KS D = 0.090, KS p < 1e-4.
+  The 2-day U-shape estimate (2 values per minute, clipped to [1, 4]) **does** miscalibrate the
+  opening, as R-08 predicted, even when the true profile is multiplicative. Pooled over the day,
+  the effect is diluted (KS p = 0.18).
+
+**Verdict: ✅ gate passed.** With fitted parameters, the evaluation machinery (fit, fixed-parameter
+filter, forecast, `cumsum`, bridge, PIT, Kupiec, Christoffersen, KS) produces uniform PITs:
+KS p = 0.94 for 1-step and Holm-adjusted KS p = 1.00 at every horizon for close, high and low.
+**The KS rejections on real data in F-006/F-007 are therefore properties of the model on NVDA
+data, not artifacts of the evaluation code.**
+
+The unit tests `tests/test_bridge.py::test_bridge_endpoints` and `::test_ohlc_consistency` pass
+(`python -m pytest tests -q` → 2 passed).
+
+### RUN-002 — single-day visual backtest (2026-11-25 open), for comparison with RUN-001
+
+Same EGARCH fit as RUN-001. After I-03 the U-shape enters the closes and scales the variance by
+f²:
+
+| Min | PIT close | PIT high | PIT low |
+|-----|-----------|----------|---------|
+| +1 | 39.52 % | 25.39 % | 32.66 % |
+| +2 | 72.21 % | 60.32 % | 54.43 % |
+| +3 | 42.63 % | 61.26 % | 50.33 % |
+| +4 | 34.77 % | 33.10 % | 38.52 % |
+| +5 | 28.19 % | 31.05 % | 30.31 % |
+
+The 09:31 low moved from the 0.93rd percentile (RUN-001) to the 32.7th. This agrees with
+F-002's hypothesis that the opening range was too narrow because of R-03/R-04. It is still one
+day of overlapping observations: F-006/F-007 are the evidence.
+
+
+## RUN-003 — M-02 fat tails + AR(1) mean + parametric U-shape
+
+**Setup common to F-010 and F-011**
+
+| Item | Value |
+|------|-------|
+| Notebook | `notebooks/modelo1.ipynb` v3.3 (M-02). Code SHA-256 `7a10a54d18559bf81b5e81469d74667c38097793edd6fb3857f5dfb637daf72b`. Executed 2026-11-27 16:29. v3.2 archived as `notebooks/archive/modelo1_v3.2.ipynb` |
+| Decisions | D-011 (start M-02, three innovation models, AR(1) mean), D-012 (parametric U-shape on standardized residuals), D-013 (own path simulator) |
+| Data | Same as RUN-002: NVDA, 2026-10-21 → 2026-11-25, 24 days × 390 bars. Nothing cleaned (see data quality below) |
+| Walk-forward | Same as RUN-002: 22 test days, 2-day training, one fit per day, μ_t and σ_t filtered forward with `arch .fix()`. D-008a: 528 origins × 30 h = 15,840 obs, 10,000 paths. D-008b: 8,558 obs |
+| Models | AR(1) mean with constant + EGARCH(1,1) (GARCH(1,1) fallback, D-004). Innovations: **Normal** (Gaussian ML), **t** (Student-t ML, ν estimated), **FHS** (Gaussian QML fit, then bootstrap of the training standardized residuals `ε/(σ·f)`). Normal and FHS share the same fit |
+| U-shape | `f(m) = 1 + A·exp(−B·(m−1))`, m = 1…30, fitted by least squares to the training standardized residuals \|ε/σ\| (variant `resid`, D-012). f = 1 after 10:00 |
+| 1-step PIT | Exact: `F((r_t − μ_t) / (σ_t·f_m))`, F = Φ, standardized t CDF, or the FHS residual ECDF (mid-rank) |
+| Multi-step | `simular_trayectorias` (D-013). The shock `f·e` feeds the variance recursion. High/low from the same 20-step bridge as RUN-002 |
+| Tests | As in RUN-002 (Kupiec in logs, Christoffersen, KS, Holm over 30 horizons, "⚠️ inestable" if > 20 % of days reject). New: `hit_lo` / `hit_hi` = share below the 2.5th / above the 97.5th percentile |
+| Ablation | `scripts/ablation_run003.py`: same code (lib cell of the notebook), data, seed and settings, with zero mean. Output `results/RUN-003/ablation*.csv` |
+| Unit tests | `python -m pytest tests -q` → 5 passed (2 bridge, 3 simulator: arch re-filters a simulated path and returns σ_t and the residuals to 1e-9) |
+
+**Data quality.** One isolated print: 2026-11-10 13:00, close 178.67 (+6.32 %), next bar opens
+at 167.54 (−6.38 %). It is in the test day 11-10 and in the training windows of 11-11 and 11-12.
+Those two days have the largest constant-σ benchmark of the sample (0.361 and 0.352 %/min; every
+other day is ≤ 0.278) and the lowest ν (4.9 and 4.7). The "regime shift around 2026-11-11" in
+F-008 is therefore partly this print. A real rise is still there: σ-constant goes from
+0.06–0.09 (Oct) to 0.15–0.28 (from 11-06). The main run keeps the print, so it stays comparable
+with RUN-002. F-011 repeats the comparison without the three affected days.
+
+**Market regime.** NVDA fell from 221.80 to 149.29 (−33 %) over the 24 days. The sum of the
+open-to-close returns is −30.5 %, and 15 of 24 days closed below their open. This matters for
+the mean model (F-010 c).
+
+<a id="f-010"></a>
+
+### F-010 — Fat tails (t / FHS) with AR(1) mean: results
+
+**a) 1-step (D-008b, n = 8,558; opening = m ≤ 30, n = 660; rest n = 7,898)**
+
+| Model | Segment | hit rate (lo / hi) | Kupiec p | Christ. p | KS D | KS p | days Kupiec-rej. |
+|-------|---------|--------------------|----------|-----------|------|------|------------------|
+| t | all | 4.90 % (2.55 / 2.35) | 0.658 | 0.430 | 0.0152 | 0.037 | 13.6 % |
+| t | opening | 8.48 % (3.94 / 4.55) | 0.0002 | 0.547 | 0.0702 | 0.003 | 18.2 % |
+| t | rest | 4.60 % (2.43 / 2.17) | 0.095 | 0.739 | 0.0114 | 0.250 | 22.7 % ⚠️ |
+| FHS | all | 5.57 % (2.62 / 2.96) | 0.017 | 0.492 | 0.0089 | 0.505 | 27.3 % ⚠️ |
+| FHS | opening | 8.48 % (3.94 / 4.55) | 0.0002 | 0.904 | 0.0509 | 0.064 | 18.2 % |
+| FHS | rest | 5.33 % (2.51 / 2.82) | 0.182 | 0.575 | 0.0069 | 0.850 | 27.3 % ⚠️ |
+
+Outside the opening both fat-tailed models give a PIT that KS cannot tell from uniform (t: p =
+0.25, FHS: p = 0.85). The "⚠️ inestable" flags come from the per-day Kupiec count (24 obs/day in
+the opening, ~360 in the rest). The pooled Kupiec does not reject in the rest segment for either
+model.
+
+**b) Cumulative return (D-008a), close, n = 528 per horizon**
+
+| h | t: hit (lo / hi) | t: Kupiec p | t: KS D / p | FHS: hit (lo / hi) | FHS: Kupiec p | FHS: KS D / p |
+|---|------------------|-------------|-------------|--------------------|---------------|---------------|
+| 1 | 6.44 % (2.65 / 3.79) | 0.145 | 0.050 / 0.132 | 8.14 % (3.22 / 4.92) | 0.002 | 0.048 / 0.162 |
+| 2 | 6.44 % (3.41 / 3.03) | 0.145 | 0.057 / 0.064 | 6.25 % (3.22 / 3.03) | 0.204 | 0.053 / 0.101 |
+| 5 | 5.30 % (2.65 / 2.65) | 0.752 | 0.030 / 0.711 | 5.49 % (2.46 / 3.03) | 0.609 | 0.040 / 0.346 |
+| 10 | 6.25 % (2.65 / 3.60) | 0.204 | 0.030 / 0.710 | 5.68 % (2.84 / 2.84) | 0.481 | 0.031 / 0.664 |
+| 15 | 6.06 % (1.89 / 4.17) | 0.279 | 0.032 / 0.624 | 5.87 % (2.08 / 3.79) | 0.371 | 0.039 / 0.395 |
+| 20 | 4.36 % (1.89 / 2.46) | 0.488 | 0.024 / 0.906 | 4.17 % (1.89 / 2.27) | 0.366 | 0.033 / 0.605 |
+| 25 | 4.55 % (2.08 / 2.46) | 0.627 | 0.027 / 0.827 | 4.73 % (2.46 / 2.27) | 0.778 | 0.041 / 0.343 |
+| 30 | 4.36 % (2.27 / 2.08) | 0.488 | 0.049 / 0.159 | 4.36 % (2.08 / 2.27) | 0.488 | 0.031 / 0.694 |
+| **1…30** | mean 5.31 % | Holm rej. **0/30** | KS Holm rej. **0/30**, mean D 0.033 | mean 5.22 % | Holm rej. **0/30** (min p 0.068, h = 1) | KS Holm rej. **0/30**, mean D 0.034 |
+
+No horizon is flagged "⚠️ inestable" for either model. Christoffersen rejects at raw 5 % at 3 of
+30 horizons for each (overlapping origins, R-09). Full tables: `results/RUN-003/{t,FHS}_close.csv`.
+
+**High / low (bridge).** t: Kupiec-Holm rejects only high h = 1. KS-Holm rejects high h = 1 and
+low h = 1, 2. FHS: Kupiec-Holm rejects only high h = 1. KS-Holm rejects none. The remaining
+problem sits in the first minute, which is where the discrete bridge bias (R-06) and the 09:31
+problem (below) both act.
+
+**c) Estimated parameters (22 training windows)**
+
+| Parameter | Normal / FHS fit | t fit |
+|-----------|------------------|-------|
+| ν | — | median **8.73**, range 4.67–11.47 (the two lowest: windows with the isolated print) |
+| φ (AR lag) | median +0.0065, p < 0.05 in 3/22 windows | median −0.0011, p < 0.05 in 3/22 |
+| μ (constant, %/min) | median −0.0042, p < 0.05 in 7/22 | median −0.0045 (≈ −1.74 %/day), negative in 21/22 |
+| U-shape A / B | median 1.35 / 0.233 | median 1.72 / 0.266. A at its bound 3.0 in 9/22 windows |
+| Excess kurtosis of training z | median 1.29 | median 1.33 |
+| In-sample log-likelihood t − Normal | — | median **+15.1** per window, t higher in **22/22** |
+
+The AR(1) term does nothing: φ ≈ 0 and is significant in 3 of 22 windows, about what chance
+gives. What the mean model adds is the **constant**. It is negative in 21 of 22 windows because
+the test month was a −33 % fall (see ablation in F-011). That is a regime effect. In a flat or
+rising month, a 2-day drift estimate of about −1.7 %/day would shift every forecast the wrong
+way. It should not be read as a structural improvement.
+
+**d) Opening (m ≤ 30), 1-step, t model, by U-shape estimator** (`sensibilidad_u_shape.csv`)
+
+| Minutes (n) | `libre` (v3.2): hit / KS D | `param` (raw \|r\|) | `resid` (main) | none |
+|-------------|----------------------------|---------------------|----------------|------|
+| m = 1 (22) | 22.7 % / 0.144 | 18.2 % / 0.144 | 18.2 % / 0.144 | 40.9 % / 0.284 |
+| m = 2–3 (44) | 13.6 % / 0.098 | 2.3 % / 0.086 | 13.6 % / 0.173 | 50.0 % / 0.287 |
+| m = 4–10 (154) | 4.5 % / 0.083 | 0.6 % / 0.126 | 12.3 % / 0.078 | 21.4 % / 0.127 |
+| m = 11–30 (440) | 2.3 % / 0.117 | 0.7 % / 0.108 | 6.1 % / 0.074 | 7.0 % / 0.085 |
+| all opening (660) | 4.2 % / 0.097 | 1.4 % / 0.099 | 8.5 % / **0.070** | 14.4 % / 0.093 |
+
+- RUN-002's acceptable 4.1 % opening hit rate was **offsetting errors**: about 23 % at 09:31 and
+  14 % at m = 2–3, against 2 % at m = 11–30.
+- The raw-|r| profile, free or parametric, stays near 2 up to m = 30. The EGARCH filter already
+  tracks most of that rise (D-012), so the range is too wide after the first few minutes.
+- The residual-based profile has the most uniform opening PIT (lowest KS D), but it is too narrow
+  at m = 2–10.
+- **09:31 fails under every estimator** (18–41 %). The f(1) cap of 4 binds, and σ at 09:31 is
+  carried over from the previous close. A smooth decay cannot repair that minute: it needs
+  information about the open itself (M-03).
+
+The `resid` target was chosen after this table was seen (D-012). The opening numbers of RUN-003
+are therefore optimistic.
+
+**e) Synthetic check for the v3.3 specification (G-04).** DGP: AR(1)-EGARCH-t with
+μ = −0.003, φ = −0.02, ω = −0.065, α = 0.158, γ = −0.018, β = 0.985, ν = 6, generated by arch's
+own simulator. GATE-t, GATE-FHS and POWER-N use the same synthetic data.
+
+| Run | 1-step: hit / Kupiec p / KS D / KS p | Close: KS-Holm rej. | High / low: min KS p (Holm) | Verdict |
+|-----|--------------------------------------|---------------------|-----------------------------|---------|
+| GATE-t (fit t) | 5.36 % / 0.127 / 0.0070 / 0.790 | 0/30 | 1.0 / 1.0 | ✅ uniform. ν̂ median 5.50 |
+| GATE-FHS (fit QML + FHS) | 5.07 % / 0.763 / 0.0062 / 0.898 | 0/30 | 1.0 / 1.0 | ✅ uniform |
+| POWER-N (fit Normal) | 5.57 % / 0.017 / 0.0363 / 3e-10 | **0/30** | 1.0 / 1.0 | ❌ rejected (as intended) |
+| AUX-t (true parameters) | 5.29 % / 0.217 / 0.0077 / 0.688 | 0/30 | 1.0 / 1.0 | ✅ uniform |
+| DIAG-t (U-shape in DGP, `resid` ON) | 5.00 % / 0.996 / 0.0077 / 0.693 | 0/30 | 0.81 / 1.0 | ✅ uniform. Opening KS p = 0.79 (RUN-002 DIAG: < 1e-4) |
+
+The v3.3 machinery gives uniform PITs when the model is right. The Normal model on t data is
+caught by the 1-step test but **not** by the cumulative test at any horizon. Over 30 minutes the
+sum of t shocks is close to Gaussian, and 528 overlapping origins per horizon are not enough to
+see the tails. With the parametric U-shape, DIAG now passes in the opening. RUN-002's DIAG
+failure there was estimation noise (R-08), and two parameters remove it.
+
+<a id="f-011"></a>
+
+### F-011 — Normal vs fat tails: direct PIT / KS comparison
+
+All three RUN-003 models share the AR(1) mean, the `resid` U-shape, the simulator and the data.
+Only the innovation distribution differs. RUN-002 (v3.2: zero mean, Normal, free U-shape, arch
+simulator) is shown for reference.
+
+| Metric | Normal | t | FHS | RUN-002 |
+|--------|--------|---|-----|---------|
+| 1-step all: hit rate | 4.65 % | 4.90 % | 5.57 % | 4.35 % |
+| 1-step all: Kupiec p | 0.134 | **0.658** | 0.017 | 0.005 |
+| 1-step all: KS D / p | 0.0384 / < 1e-4 | 0.0152 / 0.037 | **0.0089 / 0.505** | 0.0480 / < 1e-4 |
+| 1-step rest (m > 30): KS D / p | 0.0415 / < 1e-4 | 0.0114 / 0.250 | **0.0069 / 0.850** | — |
+| 1-step opening: hit / KS D / KS p | 7.12 % / 0.029 / 0.632 | 8.48 % / 0.070 / 0.003 | 8.48 % / 0.051 / 0.064 | 4.09 % / 0.119 / — |
+| Close: mean hit rate (lo / hi) | 4.45 % (2.00 / 2.45) | 5.31 % (2.34 / 2.97) | 5.22 % (2.34 / 2.89) | 4.26 % |
+| Close: Kupiec-Holm rejections | 0/30 | 0/30 | 0/30 | 0/30 |
+| Close: KS-Holm rejections | 0/30 | 0/30 | 0/30 | **24/30** |
+| Close: mean KS D | 0.046 | **0.033** | 0.034 | 0.096 |
+| High: mean hit / KS-Holm rej. / mean KS D | 4.63 % / 0 / 0.044 | 5.61 % / 1 / 0.032 | 5.45 % / 0 / 0.033 | — |
+| Low: mean hit / KS-Holm rej. / mean KS D | 4.36 % / 3 / 0.052 | 5.18 % / 2 / 0.039 | 5.18 % / 0 / 0.039 | — |
+
+PIT histograms: `results/RUN-003/pit_real_F011.png` (1-step, close h = 1/5/30, high, low; three
+models overlaid). Hit rate and KS D per horizon: `results/RUN-003/hit_ks_por_h.png`.
+
+**Ablation: where does the improvement over RUN-002 come from?** (`scripts/ablation_run003.py`,
+same settings)
+
+| Configuration | 1-step all: KS D | 1-step rest: KS D | Close: KS-Holm rej. | Close: mean KS D | Close: hit lo / hi |
+|---------------|------------------|-------------------|---------------------|------------------|--------------------|
+| Zero mean, Normal, `libre` (≈ RUN-002 on the v3.3 simulator) | 0.0480 | 0.0453 | 29/30 | 0.105 | 2.39 / 1.63 % |
+| Zero mean, Normal, `resid` | 0.0410 | 0.0453 | 22/30 | 0.092 | 2.59 / 1.93 % |
+| Zero mean, t, `resid` | 0.0213 | 0.0245 | 16/30 | 0.080 | 2.87 / 2.32 % |
+| AR(1), Normal, `resid` (RUN-003 Normal) | 0.0384 | 0.0415 | 0/30 | 0.046 | 2.00 / 2.45 % |
+| AR(1), t, `resid` (RUN-003 t) | 0.0152 | 0.0114 | 0/30 | 0.033 | 2.34 / 2.97 % |
+
+With zero mean the cumulative PIT is centred at 0.459, not 0.5 (realized returns sit below the
+forecast median), and lower-tail hits exceed upper-tail hits.
+
+**Same comparison without the three days touched by the isolated print** (11-10, 11-11, 11-12;
+19 test days, `comparacion_F011_sin_tick.csv`)
+
+| Metric | Normal | t | FHS |
+|--------|--------|---|-----|
+| 1-step all: hit / Kupiec p / KS D / KS p | 4.84 % / 0.536 / 0.024 / 0.0003 | 4.84 % / 0.536 / 0.016 / 0.053 | 5.47 % / 0.070 / 0.010 / 0.423 |
+| 1-step rest: KS D / p | 0.027 / 0.0001 | 0.014 / 0.132 | 0.008 / 0.737 |
+| Close: KS-Holm rej. / mean KS D / mean hit | 0 / 0.036 / 5.01 % | 0 / 0.034 / 5.49 % | 0 / 0.038 / 5.86 % |
+
+Dropping those days narrows the Normal's 1-step gap (KS D 0.038 → 0.024) but does not close it:
+the Normal is still rejected (p = 0.0003), and t and FHS are not.
+
+**Conclusions.**
+
+1. **The hump-shaped 1-step PIT of RUN-002 was the Gaussian tail assumption.** With everything
+   else fixed, t and FHS cut KS D by 2.5–4.5× (outside the opening 0.042 → 0.011 / 0.007) and
+   the PIT becomes statistically uniform outside the opening. The in-sample likelihood agrees:
+   t beats Normal in 22/22 windows. This holds in the ablation without the mean term too
+   (0.045 → 0.025) and without the print days.
+2. **t vs FHS.** FHS has the flattest PIT (KS p = 0.85 outside the opening) but slightly too
+   many hits (5.3–5.6 %, Kupiec p = 0.017 pooled). Its tails come from only ~780 training
+   residuals. t is better calibrated at the 95 % interval (4.9 %, Kupiec p = 0.66) and has a
+   slightly less uniform body. Neither is rejected outside the opening. On the cumulative return
+   they are equivalent.
+3. **The cumulative close improved mostly through the constant mean, not the tails.** With zero
+   mean, KS-Holm rejections go 29 → 22 → 16 (free → `resid` U-shape → t). Adding μ takes all
+   three models to 0/30. μ is negative in 21/22 windows because the month was a −33 % fall, so
+   this improvement is specific to the regime (F-010 c). AR(1) itself contributes nothing (φ ≈ 0).
+4. **The cumulative test cannot rank tail models here.** The synthetic POWER-N run shows it does
+   not reject a Normal model on t data at any horizon. "0/30 rejections" on the close is
+   necessary, not sufficient. The 1-step test is the one that discriminates.
+5. **The opening is not fixed.** All three models over-reject there (7–8.5 % hits, Kupiec
+   p ≤ 0.02). The Normal's opening KS (p = 0.63) is better than t/FHS. Probably, with a too-narrow opening
+   factor, the Normal's misses in the body partly offset its missing tails: offsetting errors
+   again, not a better model. The m = 1 failure needs opening information (M-03). The
+   m = 2–10 under-coverage of the `resid` profile is an estimation question (2 training days;
+   A at its bound in 9/22 windows).
+
+## RUN-004 — zero mean, overnight gap (M-03), expanding opening layer
+
+**Setup common to F-012 and F-013**
+
+| Item | Value |
+|------|-------|
+| Notebook | `notebooks/modelo1.ipynb` v3.4 (M-02 + M-03). Code SHA-256 `141a37d1038a51cc516ae8964e37f8ee7da64c8850d2d143aa9e2bd69670f3f1`. Executed 2026-11-27 20:45. v3.3 archived as `notebooks/archive/modelo1_v3.3.ipynb` |
+| Decisions | D-014 (zero mean), D-015 (M-03 design), D-016 (expanding window, bounds), D-017 (bad-tick cleaning), D-018 (git) |
+| Data | Same 24 days. One isolated print repaired at load time: 2026-11-10 13:00, close 178.67 → 167.72 (`ticks_reparados.csv`). The 2026-11-12 09:30 bar is kept. Gap NaN on 10-21 (first day) and 10-30 (10-28 and 10-29 missing in the database, L-008) |
+| Walk-forward | Same as RUN-003: 22 test days, EGARCH fitted on the 2 previous days, D-008a 528 origins × 30 h = 15,840 obs (10,000 paths), D-008b 8,558 obs |
+| Mean / variance | **Zero mean** + EGARCH(1,1) (GARCH(1,1) fallback, D-004). Innovations t (main), FHS, Normal |
+| Opening layer | `f_d(m) = 1 + (A + C·x_d)·exp(−B·(m−1))`, m = 1…30, f = 1 afterwards. `x_d = ln(1 + \|gap_d\|)`, `gap_d = 100·ln(O_{09:30,d} / C_{15:59,d−1})` (known at 09:30). Least squares on \|z\| / mean\|z\| over **all** previous days (expanding), residuals filtered with the current window's EGARCH. A, C ∈ [0, 10], B ∈ [0.01, 3]. C is fitted only when the pool has ≥ 5 days with a gap; a test day without a gap uses the pool median x. The simulator feeds `f·e` into the variance recursion (D-013) |
+| Why not `arch_model(x=…)` | In arch 8.0 `x` enters only the **mean** (ARX / LS). There is no EGARCH-X variance regressor, so the gap enters through the opening factor (D-015) |
+| Variants | `t`, `FHS`, `Normal`: v3.4 layer. `t-sinGap`: same, C = 0. `t-rolling`: the v3.3 layer (2 training days, A ≤ 3, no gap) on zero mean and cleaned data |
+| Unit tests | `python -m pytest tests -q` → 10 passed (5 new in `tests/test_apertura.py`: tick repair and idempotence, persistent jumps untouched, gap NaN rules incl. Thanksgiving, recovery of A/B/C, default factor) |
+
+<a id="f-012"></a>
+
+### F-012 — Constant mean μ (RUN-003): regime/beta capture, not predictive
+
+> **Label: regime/beta capture, not predictive.** The RUN-003 numbers with μ stay in F-010 /
+> F-011 for the record. Production uses zero mean from v3.4 on (D-014). A stochastic mean or
+> drift model is left for a much later phase.
+
+**What μ bought** (t model; FHS shown because it gets the same drift another way)
+
+| Metric | RUN-003 t (AR(1) + μ) | RUN-003 t, zero mean (ablation) | RUN-004 `t-rolling` (zero mean, cleaned) | RUN-004 `t` (main) | RUN-004 FHS (zero mean) |
+|--------|-----------------------|---------------------------------|------------------------------------------|--------------------|-------------------------|
+| Close: KS-Holm rejections | **0/30** | 16/30 | 16/30 | 16/30 | **0/30** |
+| Close: mean KS D | 0.033 | 0.080 | 0.079 | 0.079 | 0.034 |
+| Close: mean PIT | — | 0.459 | 0.459 | 0.459 | 0.498 |
+| Close: hit lo / hi | 2.34 / 2.97 % | 2.87 / 2.32 % | 2.89 / 2.31 % | 2.58 / 2.01 % | 2.05 / 3.04 % |
+| 1-step rest (m > 30): KS D / p | 0.0114 / 0.250 | 0.0245 / 0.0002 | 0.0246 / 0.0001 | 0.0246 / 0.0001 | 0.0044 / 0.998 |
+
+The zero-mean rows agree to the third decimal across code versions, cleaning and opening layers,
+so the gap to the first column is μ alone. On the t close, the rejections sit at h = 15–30: the
+drift grows like h while the forecast spread grows like √h. With 7,898 observations μ is
+visible even at 1 minute.
+
+**Why it is not a predictive result**
+
+1. μ is the month's drift. NVDA fell 33 % in 24 days; μ̂ was negative in 21 of 22 windows,
+   median −0.0045 %/min (≈ −1.7 %/day).
+2. It is not estimable per window. With σ ≈ 0.15–0.28 %/min and 780 training returns, the
+   standard error of the mean is 0.005–0.010 %/min, as large as μ̂ itself. μ̂ was significant at
+   5 % in only 7 of 22 windows (Normal fit). The forecasts gained because the fall lasted the
+   whole month, not because a 2-day drift predicts the next day.
+3. It was never tested against a reversal. In a flat or rising month the same estimator shifts
+   every forecast down by about 1.7 %/day.
+
+**FHS gets the drift through its residual pool.** FHS has zero mean in the fit, but it bootstraps
+the training residuals `z = ε/(σ·f)` without centring them. In this month their sample mean is
+negative, so the draws carry the training drift. That is why FHS under zero mean still has 0/30
+close rejections, a mean PIT of 0.498, more upper-tail than lower-tail hits, and a 1-step rest
+KS p of 0.998. Its good cumulative numbers are therefore partly the same regime capture. A
+centred pool would separate the two effects; it was not run in v3.4.
+
+<a id="f-013"></a>
+
+### F-013 — M-02 + M-03 final results (zero mean, gap, expanding layer)
+
+**a) Synthetic gate (G-04).** DGP: zero-mean EGARCH-t (ω = −0.065, α = 0.158, γ = −0.018,
+β = 0.985, ν = 6) from arch's simulator, opening layer A = 1.5, B = 0.25, C = 1.0, gaps
+2 %·t(3).
+
+| Run | 1-step all: hit / Kupiec p / KS D / KS p | Opening: hit / KS p | Close, high, low: min KS p (Holm) | Layer, last 5 days | Verdict |
+|-----|------------------------------------------|---------------------|-----------------------------------|--------------------|---------|
+| GATE-t (fit t, v3.4 layer) | 4.98 % / 0.925 / 0.0081 / 0.629 | 5.00 % / 0.066 | 1 / 1 / 1 | A 0.75, B 0.364, C 1.33. ν̂ median 6.34 | ✅ uniform |
+| GATE-FHS | 4.77 % / 0.320 / 0.0095 / 0.425 | 4.09 % / 0.117 | 1 / 1 / 1 | — | ✅ uniform |
+| DIAG-sinGap (fit without gap) | 4.99 % / 0.964 / 0.0077 / 0.684 | 5.15 % / 0.107 | 1 / 1 / 1 | A 2.18, B 0.409, C 0 | ✅ uniform |
+
+The v3.4 machinery gives uniform PITs under the right model. Two warnings come with it. First,
+the fit recovers the sum A + C·x better than A and C apart (0.75 / 1.33 against 1.5 / 1.0).
+Second, DIAG-sinGap also passes: with 22 days × 30 opening minutes, **the tests cannot detect a
+missing gap term even when the gap is real**. Test PITs alone cannot prove or disprove M-03 here.
+
+**b) 1-step (D-008b): all (n = 8,558), opening m ≤ 30 (n = 660), rest (n = 7,898)**
+
+| Model | All: hit (lo / hi), Kupiec p, KS D / p | Opening: hit (lo / hi), Kupiec p, KS D / p | Rest: hit, KS D / p |
+|-------|----------------------------------------|--------------------------------------------|---------------------|
+| **t** (main) | 4.62 % (2.56 / 2.06), 0.099, 0.0228 / 0.0003 | **5.15 %** (2.73 / 2.42), **0.859**, 0.045 / **0.132** | 4.57 %, 0.0246 / 0.0001 |
+| FHS | 5.38 % (2.49 / 2.89), 0.116, 0.0066 / 0.846 | 6.21 % (2.73 / 3.48), 0.168, 0.053 / 0.050 | 5.31 %, 0.0044 / 0.998 |
+| Normal | 4.83 % (2.66 / 2.16), 0.457, 0.0273 / < 1e-4 | 5.61 % (2.88 / 2.73), 0.483, 0.027 / 0.709 | 4.76 %, 0.0304 / < 1e-4 |
+| t-sinGap | 4.64 % (2.56 / 2.08), 0.121, 0.0227 / 0.0003 | 5.45 % (2.73 / 2.73), 0.597, 0.045 / 0.138 | as t |
+| t-rolling (v3.3 layer) | 4.79 % (2.65 / 2.14), 0.371, 0.0236 / 0.0001 | 7.42 % (3.94 / 3.48), 0.0075, 0.061 / 0.015 | as t |
+| RUN-003 t (AR + μ) | 4.90 % (2.55 / 2.35), 0.658, 0.0152 / 0.037 | 8.48 % (3.94 / 4.55), 0.0002, 0.070 / 0.003 | 4.60 %, 0.0114 / 0.250 |
+
+The rest segment does not depend on the opening layer (t, t-sinGap and t-rolling are identical
+there). Its KS rejection under t is the drift of F-012, not the tails: the hit rate is 4.57 %.
+
+**c) Opening by minute block, 1-step: hit rate (lo / hi)**
+
+| Minutes (n) | t | t-sinGap | t-rolling | FHS | Normal | RUN-003 t |
+|-------------|---|----------|-----------|-----|--------|-----------|
+| m = 1, 09:31 (22) | **4.5 %** (0 / 4.5) | 13.6 % (4.5 / 9.1) | 22.7 % (9.1 / 13.6) | 4.5 % | 4.5 % | 18.2 % |
+| m = 2–3 (44) | 2.3 % | 2.3 % | 13.6 % | 6.8 % | 6.8 % | 13.6 % |
+| m = 4–10 (154) | 7.1 % (4.5 / 2.6) | 6.5 % | 9.7 % | 7.8 % | 7.8 % | 12.3 % |
+| m = 11–30 (440) | 4.8 % | 5.0 % | 5.2 % | 5.7 % | 4.8 % | 6.1 % |
+| all opening (660): KS p | 0.132 | 0.138 | 0.015 | 0.050 | 0.709 | 0.003 |
+
+Table: `results/RUN-004/apertura_por_tramo.csv`. On 22 observations, 1 hit against 3 is not a
+significant difference (expected 1.1).
+
+**d) 09:31 day by day** (`apertura_0931_por_dia.csv`; |r|/σ = realized 09:31 return over the
+EGARCH σ before the opening factor; a hit is u < 0.025 or u > 0.975)
+
+| Day | gap % | \|r\|/σ | t-rolling: f(1) / u | t-sinGap: f(1) / u | t: f(1) / u |
+|-----|-------|---------|---------------------|--------------------|-------------|
+| 10-23 | −0.64 | 3.60 | 4.00 / 0.836 | 4.92 / 0.789 | 4.92 / 0.789 |
+| 10-26 | +1.13 | 0.36 | 3.84 / 0.540 | 5.08 / 0.531 | 5.08 / 0.531 |
+| 10-27 | +1.07 | 0.45 | 1.96 / 0.599 | 3.83 / 0.551 | 3.83 / 0.551 |
+| 10-30 | NaN | 3.67 | 1.84 / **0.025** | 3.43 / 0.130 | 3.43 / 0.130 |
+| 11-02 | +1.35 | 4.13 | 2.91 / 0.068 | 3.71 / 0.114 | 3.71 / 0.114 |
+| 11-03 | +2.76 | 1.68 | 3.42 / 0.710 | 3.81 / 0.691 | 5.00 / 0.649 |
+| 11-04 | −1.46 | 4.78 | 2.59 / 0.033 | 3.84 / 0.097 | 3.90 / 0.101 |
+| 11-05 | −2.13 | 0.65 | 3.42 / 0.416 | 4.03 / 0.429 | 4.57 / 0.437 |
+| 11-06 | +5.12 | 1.49 | 1.82 / 0.808 | 3.65 / 0.670 | 3.95 / 0.658 |
+| 11-09 | −8.27 | 5.72 | 1.70 / **0.998** | 3.58 / 0.948 | 3.58 / 0.948 |
+| 11-10 | −2.62 | 1.31 | 4.00 / 0.353 | 3.90 / 0.350 | 4.19 / 0.359 |
+| 11-11 | +2.30 | 0.30 | 3.02 / 0.543 | 3.83 / 0.534 | 4.00 / 0.533 |
+| 11-12 | −15.23 | 22.79 | 2.06 / **1.000** | 3.67 / **1.000** | 5.01 / **1.000** |
+| 11-13 | +2.29 | 0.72 | 4.00 / 0.584 | 5.10 / 0.566 | 6.46 / 0.553 |
+| 11-16 | −2.37 | 3.56 | 2.53 / 0.071 | 4.81 / 0.208 | 5.81 / 0.249 |
+| 11-17 | +0.48 | 0.23 | 2.38 / 0.457 | 4.56 / 0.478 | 2.55 / 0.460 |
+| 11-18 | +2.37 | 1.14 | 1.88 / 0.256 | 4.18 / 0.383 | 5.58 / 0.412 |
+| 11-19 | +2.24 | 8.00 | 1.77 / **1.000** | 3.96 / **0.976** | 5.09 / 0.945 |
+| 11-20 | −1.68 | 1.73 | 4.00 / 0.319 | 4.27 / 0.330 | 4.63 / 0.342 |
+| 11-23 | +28.36 | 0.50 | 2.41 / 0.408 | 4.19 / 0.447 | 12.04 / 0.481 |
+| 11-24 | −3.34 | 8.45 | 1.38 / **0.000** | 4.13 / **0.023** | 4.61 / 0.033 |
+| 11-25 | −7.65 | 1.14 | 4.00 / 0.376 | 4.38 / 0.387 | 6.18 / 0.419 |
+
+- **t-rolling misses 5 of 22 days**, mostly because its f(1) falls to 1.4–2.1 on days with a
+  small 2-day A. The expanding layer keeps f(1) at 3.4–5.1 and removes 2 of them.
+- **The gap removes 11-19 and 11-24**, two days with modest gaps (+2.2 %, −3.3 %). On 11-24 the
+  PIT moves from 0.023 to 0.033, just inside the band. The two biggest gaps did not need it:
+  11-23 (+28 %) had a calm 09:31 (0.5σ), so f(1) = 12 only widened the interval.
+- **The remaining hit is 11-12**, the kept 09:30 bar (D-017): S0 = 149.28 and the 09:31 bar
+  opens at 153.40. No variance model gives that 22.8σ move a finite PIT.
+- Across days, the Spearman correlation between |gap| and |r|/σ at 09:31 is 0.29 (p = 0.20,
+  21 days); without 11-12 it is 0.21 (p = 0.38).
+- On typical days the 09:31 interval is wide: median |r|/σ is 1.5 against a median f(1) of 4.6
+  for t. 13 of 22 PITs fall in the central half (11 expected), so the over-width is not
+  significant.
+
+**e) Opening-layer parameters, 22 windows** (`parametros_capa.csv`, `t_wf_log.csv`,
+`parametros_capa_por_dia.png`)
+
+| | t-rolling (2 days, A ≤ 3) | t-sinGap (expanding) | t (expanding + gap) |
+|-|---------------------------|----------------------|---------------------|
+| A: median (range) | 1.56 (0.38–3.00), at the bound 5/22 | **3.00 (2.43–4.10)** | 1.89 (0–4.08), A ≈ 0 on 7/22 |
+| B: median (range) | 0.27 (0.06–2.37) | **0.29 (0.23–0.89)**; 0.23–0.39 after the first 3 windows | 0.30 (0.20–0.89) |
+| C: median (max), days C > 0 | — | — | 1.15 (4.58), 16/22 |
+| f(1): median (max) | 2.56 (4.00) | 4.00 (5.10) | 4.62 (12.04) |
+| ν (t fit): median (range) | 8.98 (5.62–11.47) | same | same |
+
+- **Without the gap, the expanding window stabilizes A and B** as intended (D-016). A sits
+  above 3 in 11 of 22 windows, so the v3.3 bound A ≤ 3 was binding, not the noise.
+- **With the gap, A and C are not separately identified.** x_d is 0.4–1.5 on most days (median
+  1.19), so C·x acts almost like a constant, and the fit splits one amplitude between A and C.
+  When 11-12 (−15 %) enters the pool, A drops to 0 and C rises from 0.77 to 4.58. When 11-23
+  (+28 %) enters, A comes back to 1.6 and C falls to 1.3 (L-009). The total f(1) stays at
+  3.6–6.5 except on 11-23 (12.0) and 11-17 (2.55: small gap with A = 0).
+- ν no longer drops below 5.6. The two lowest values of RUN-003 (4.7, 4.9) came from windows
+  with the repaired print.
+
+**f) Sensitivity of the opening (1-step, t model, one setting changed at a time;
+`sensibilidad_capa_apertura.csv`)**
+
+| Opening layer | m = 1 hit | Opening hit | Opening KS p |
+|---------------|-----------|-------------|--------------|
+| rolling 2 days, A ≤ 3 (v3.3) | 22.7 % | 7.42 % | 0.015 |
+| expanding, A ≤ 3 | 13.6 % | 5.30 % | 0.146 |
+| expanding, A ≤ 10 | 13.6 % | 5.45 % | 0.137 |
+| expanding, A ≤ 3 + gap, C ≤ 3 | 4.5 % | 5.00 % | 0.158 |
+| **expanding, A ≤ 10 + gap, C ≤ 10 (main)** | 4.5 % | 5.15 % | 0.132 |
+| expanding, A ≤ 10 + 09:30 range | 13.6 % | 5.45 % | 0.137 |
+
+The expanding window does most of the work (7.4 % → 5.3–5.5 %). The bound (3 or 10) barely
+changes the test PITs; it was chosen from training-side estimates (D-016). The 09:30 bar range,
+the other M-03 covariate, adds nothing: its fitted C is essentially 0.
+
+**g) Cumulative return (D-008a), n = 528 per horizon**
+
+| Metric | t | FHS | Normal | t-sinGap | t-rolling | RUN-003 t (AR + μ) |
+|--------|---|-----|--------|----------|-----------|--------------------|
+| Close: mean hit (lo / hi) | 4.60 % (2.58 / 2.01) | 5.08 % (2.05 / 3.04) | 4.36 % (2.47 / 1.89) | 4.60 % | 5.20 % (2.89 / 2.31) | 5.31 % (2.34 / 2.97) |
+| Close: Kupiec-Holm rej. | 0/30 | 0/30 | 0/30 | 0/30 | 0/30 | 0/30 |
+| Close: KS-Holm rej. | 16/30 (h = 15–30) | 0/30 | 17/30 | 16/30 | 16/30 | 0/30 |
+| Close: mean KS D / mean PIT | 0.079 / 0.459 | 0.034 / 0.498 | 0.084 / 0.457 | 0.079 / 0.460 | 0.079 / 0.459 | 0.033 / — |
+| High: KS-Holm rej. | 16/30 (h = 1, 16–30) | 1/30 (h = 1) | 16/30 | 16/30 | 16/30 | 1/30 |
+| Low: KS-Holm rej. | 25/30 | 1/30 (h = 1) | 21/30 | 25/30 | 25/30 | 2/30 |
+
+Interval coverage holds at every horizon for every variant (Kupiec-Holm 0/30 on the close). The
+KS rejections of the zero-mean t and Normal are the drift of F-012. FHS rejects only the first
+minute of high and low (bridge bias, R-06).
+
+**Figures** (`results/RUN-004/`)
+
+- `pit_apertura_0931.png`: 09:31 PIT per day (t, t-sinGap, t-rolling), 1-step PIT histograms for
+  m = 2–10 and m = 11–30, and the 09:31 move (|r|/σ) against |gap| with each model's f(1).
+- `pit_real_F013.png`: 1-step, close h = 1/5/30, high and low PIT histograms, all variants.
+- `pit_synthetic_gate.png`: the same for GATE-t, GATE-FHS and DIAG-sinGap.
+- `parametros_capa_por_dia.png`: A, B and C per window.
+- `hit_ks_por_h.png`: hit rate and KS D per horizon.
+
+**Conclusions**
+
+1. **The opening is calibrated at the 95 % level for the first time.** t: 5.15 % hits in the
+   first 30 minutes (Kupiec p = 0.86, KS p = 0.13), against 8.48 % in RUN-003 and 7.42 % for the
+   v3.3 layer on the same zero-mean, cleaned data. At 09:31: 1 of 22 hits, and that one is the
+   kept 11-12 bar.
+2. **Most of the gain is the expanding window, not the gap.** Without the gap the opening hit
+   rate is already 5.45 %, and m = 2–10 goes from 13.6 / 9.7 % to 2.3 / 6.5 %.
+3. **The gap's effect is not established.** It changes 09:31 from 3 hits to 1 out of 22, which
+   is not significant, and the synthetic DIAG-sinGap run shows these tests could not detect a
+   missing gap term even if it were real. The correlation between |gap| and the 09:31 move is
+   0.29 (p = 0.20). The gap stays in the main model because the training-side fit uses it (C > 0
+   in 16 of 22 windows) and it costs nothing on the test PITs. This is a design choice, not a
+   result.
+4. **A and B are stable without the gap; with it, A and C trade off** and depend on a few
+   extreme days (L-009). The total factor, not the split, is what the data identify.
+5. **Zero mean costs the cumulative close and the 1-step body** (KS-Holm 16/30, mean PIT 0.459;
+   rest KS D 0.025 against 0.011 with μ). This is the price of not betting on the month's drift
+   (F-012). Coverage (Kupiec) is unaffected.
+6. **t vs FHS.** t has the better-calibrated opening (5.15 % against 6.21 %). FHS has the most
+   uniform PITs everywhere else, but partly because its residual pool carries the drift (F-012).
+   The main model stays t.
