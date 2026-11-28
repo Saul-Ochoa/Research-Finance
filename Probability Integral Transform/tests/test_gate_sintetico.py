@@ -75,3 +75,19 @@ def test_gate_m04_parkinson(lib, calendario):
                                    solo_1step=True, **CAPA)
     m = b[["ts", "dia", "ls"]].merge(bt[["ts", "ls"]], on="ts", suffixes=("_pk", "_t"))
     assert (m["ls_pk"] - m["ls_t"]).groupby(m["dia"]).mean().mean() > 0
+
+
+def test_gate_m04_realized_egarch(lib, calendario):
+    """M-04 full (D-028): on the Realized EGARCH DGP the t-REG fit gives uniform 1-step and cumulative
+    close PITs, recovers κ, and its multi-step log score at h = 1 is the 1-step log score."""
+    par = np.array([-0.070, 0.128, -0.006, 0.987, 0.16, -0.81, 1.0, 0.99, 0.56, 0.49])
+    df = lib["generar_sintetico_reg"](calendario, par, 8.4, APERTURA, 2.0, 3, seed=13)
+    a, b, lg = lib["walk_forward"](df, SPEC_T, 2, 30, "60min", 1000, 20, n_open=30, seed=13,
+                                   motor="regarch", **CAPA)
+    assert (lg["estado"] == "ok").all() and lg["opt_ok"].all()
+    rb = lib["resumen_1step"](b, "u", 0.95, 0.2, 30)
+    assert rb.loc[0, "ks_p"] > P_MIN and rb.loc[0, "kupiec_p"] > P_MIN
+    assert lib["resumen_por_horizonte"](a, "u_close", 0.95, 0.2)["ks_p_holm"].min() > P_MIN
+    assert 0.08 < lg["kappa"].median() < 0.32
+    uno = a[a["h"] == 1].assign(ts=lambda x: x["origen"] + pd.Timedelta("1min")).merge(b[["ts", "ls"]], on="ts")
+    assert len(uno) == (a["h"] == 1).sum() and np.allclose(uno["ls_cum"], uno["ls"], atol=1e-10)
