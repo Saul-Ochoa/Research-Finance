@@ -1,0 +1,4 @@
+comparación,segmento,n,media,DM,p,lag,dias_a_favor
+t − t-sinGap,todas,25,-0.001629592630938633,-1.9674087664462674,0.0607975851371087,2,5
+t − t-sinGap,apertura (m ≤ 30),25,-0.02049866710496644,-1.9050575676669579,0.06882321411594716,2,5
+t − t-sinGap,resto (m > 30),25,0.0,,,2,0

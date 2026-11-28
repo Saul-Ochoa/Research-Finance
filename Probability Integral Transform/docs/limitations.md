@@ -54,3 +54,33 @@ can mix complete and partial days.
 
 **L-008 follow-up (2026-11-28).** Resolved for NVDA: the two sessions were back-filled and match
 Yahoo bar for bar (F-016, D-026). RUN-001…RUN-005 were computed without them.
+
+**L-012 — The D-028 verdict is provisional and the multi-step test has low power on 25 days.**
+The synthetic power of the rule is about 4/8 at 25 test days and 7/8 at 60 (F-018 c). The
+multi-step score is computed at 22 origins per day (every 15 minutes), against 390 minutes for the
+1-step score, and its 30 horizons per origin are strongly correlated. A non-significant
+multi-step result next to a highly significant 1-step result (F-018 e) is therefore partly a
+difference in sample density, not only in information.
+
+**L-013 — The D-028 comparison is not a clean test of "range information".** `t-REG` and `t`
+differ in more than the range. `t-REG` is always an EGARCH, while `t` falls back to GARCH(1,1) in
+11/25 real windows. It also has its own opening term λ g(m), and its κ u can absorb the opening
+mismatch between the filter and the opening layer (D-030). On one seed of the production DGP,
+where the range adds nothing, `t-REG` beat `t` multi-step with p = 0.021 (SIZE-REG, F-018 b),
+against p = 0.70 on the development seed. The size of the D-028 test is therefore not established.
+At 1 step the engine effect is nil (`t-E0` − `t`, p = 0.34), but there is no multi-step control
+with κ = 0.
+
+**L-014 — `t-REG` high/low forecasts come from the production bridge, not from its measurement
+equation.** On its own DGP, the high/low PITs of `t-REG` reject uniformity (GATE-REG min Holm
+p ≈ 10⁻⁴), so its high/low forecasts are not a test of the model and should not be used. The
+no-collapse bound δ ≤ φ binds in 12/25 real windows, where the robust standard errors are not
+valid.
+
+**L-015 — The sample month has extreme events and one gap could not be verified.** The 25 test
+days include the 2026-11-12 CEO-resignation session (gap −14 %), a −12 % session on 11-20 and a
+**+32.8 % overnight gap on 11-23**, which could not be matched to an independent source. G-07
+does not check overnight gaps. Single days dominate some statistics: 11-12 alone turns the 09:30
+multi-step difference from positive to negative (F-018 g), and the largest gaps drive the
+opening-layer C (F-017 d). Bar volumes are also irregular (a few bars per day with 50 M–2 B
+shares), which matters only for the zero-range check of G-07.

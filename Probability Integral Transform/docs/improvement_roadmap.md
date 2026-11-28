@@ -3,14 +3,14 @@
 Proposed changes to `modelo1.ipynb`, in priority order. IDs `R-xx` refer to
 [`model_review.md`](model_review.md).
 
-**Status (2026-11-27, v3.5 / RUN-005).** Done: Phase 0 (I-01…I-05), E-01, E-05a, E-07 (Holm), the
+**Status (2026-11-28, v3.6 / RUN-006).** Done: Phase 0 (I-01…I-05), E-01, E-05a, E-07 (Holm), the
 rolling origins, G-03 (partial: `tests/`), G-04 (blocking since v3.5, D-024), M-02 (t and FHS,
 D-011), M-03 (overnight gap only, D-015), an expanding-window parametric opening layer (a step
-toward M-01, D-016), **G-07** (D-022), the log score with Diebold-Mariano (part of E-04 and E-06)
-and the **M-04 base** (diagnostic and 1-step EGARCH-X with the Parkinson range, D-023). G-01 has
-started with `src/data_quality.py`. Everything else below is still *(planned)*. Results:
-[`results.md`](results.md) F-005…F-015. Current priorities: see
-[Priorities after v3.4](#priorities-after-v34-set-2026-11-27).
+toward M-01, D-016), **G-07** (D-022), the 1-step and multi-step log score with Diebold-Mariano
+(part of E-04 and E-06) and **M-04** up to the Realized EGARCH (D-023, D-028; provisional verdict
+D-031). G-01 has started with `src/data_quality.py`. Everything else below is still *(planned)*.
+Results: [`results.md`](results.md) F-005…F-018. Current priorities: see
+[Priorities after v3.6](#priorities-after-v36-set-2026-11-28).
 
 The order matters. Phase 0 makes the backtest produce valid numbers. Without it, no later model
 change can be evaluated.
@@ -163,6 +163,13 @@ windows). Next (D-027): step 3, a Realized EGARCH with a measurement equation fo
 gives the multi-step forecast. Until then `t-PK` cannot replace production. The same 1-step rule
 is re-run at 60+ days.
 
+*Status (v3.6, D-028).* Step 3 is built: a Realized EGARCH (`t-REG`) with a measurement
+equation for the range extended to the previous close, joint MLE, and a path simulator that
+draws future ranges, so it gives 1-step and multi-step forecasts. **Result (F-018, 25 days):**
+the 1-step gain is large (DM p = 10⁻⁶ against `t`, 0.002 against `t-PK`) and κ is significant
+in 25/25 windows, with α off its bound. The pre-registered multi-step rule does **not** pass
+(+0.0065, p = 0.37; power about 50 % at 25 days). Provisional (D-031); production stays `t`.
+
 **3. Full-day seasonality (M-01) vs the 2-parameter opening layer.** Today f = 1 after 10:00, so
 the afternoon and closing rise is left to the EGARCH. Options:
 - 390 free factors: with 22–60 days, each minute's factor comes from 22–60 observations.
@@ -173,6 +180,28 @@ the afternoon and closing rise is left to the EGARCH. Options:
 Decision rule: the 1-step PIT by time-of-day block (including 15:30–16:00) and the log score
 must improve on the current layer out of sample. Also report how much of the rest-of-day KS
 rejection (now attributed to the drift, F-012) remains.
+
+## Priorities after v3.6 (set 2026-11-28)
+
+**1. Accumulate to 60 test days (62 sessions, about 2027-01-20) and re-run with every rule
+unchanged.** That run gives the binding verdicts of D-023 (`t-PK`), D-028 (`t-REG`) and the M-03
+test. At 25 days M-03 leans negative (opening DM −0.021, p = 0.069, F-017).
+
+**2. Before that run, pre-register two secondary checks for D-028** (D-031, L-013), so that a
+pass can be read as range information:
+- a multi-seed size study: the D-028 DM on the production DGP (as `scripts/m04_potencia_regarch.py`,
+  8 seeds), to measure how often `t-REG` beats `t` when the range adds nothing;
+- `t-R0`: the same engine and opening term with κ = 0, run multi-step, to separate the engine
+  (no GARCH fallback, λ g(m)) from the range.
+
+Neither changes the D-028 rule; both are reported next to it.
+
+**3. Check overnight gaps in G-07.** A +33 % gap (2026-11-23) passed the data check (L-015). A
+WARN for |gap| above a threshold, cross-checked against a second source, would have flagged it.
+
+**4. If D-028 passes at 60 days:** make `t-REG` the production model for the cumulative close
+and keep the bridge for high/low only after a high/low check (L-014). If it fails: keep `t-REG`
+as a 1-step forecaster only, as with `t-PK`.
 
 ## Suggested sequence
 

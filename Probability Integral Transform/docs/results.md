@@ -12,6 +12,7 @@ changes a conclusion adds a new entry that supersedes the old one. Old entries a
 | RUN-003 | 2026-11-27 16:29 | v3.3 (M-02), code SHA-256 `7a10a54d18559bf8…` | NVDA | same 24 days | Normal vs t vs FHS, AR(1) mean, parametric U-shape (D-011…D-013). Tables in `results/RUN-003/`. Ablation: `scripts/ablation_run003.py` |
 | RUN-004 | 2026-11-27 20:45 | v3.4 (M-02 + M-03), code SHA-256 `141a37d1038a51cc…` | NVDA | same 24 days, one isolated print repaired (D-017) | Zero mean (D-014), overnight gap in the opening layer (D-015), expanding-window layer (D-016). Tables in `results/RUN-004/`. F-012, F-013 |
 | RUN-005 | 2026-11-28 01:09 | v3.5 (G-07 + M-04 base), code SHA-256 `81529f0a1c1c797d…` (code cells + `src/data_quality.py`) | NVDA | same 24 days as RUN-004 (`FECHA_FIN = 2026-11-25`, loaded before the 10-28/29 back-fill, D-026) | Data-quality check (D-022), Parkinson EGARCH-X 1-step (D-023), blocking gate (D-024). Production tables identical to RUN-004 (D-025). Tables in `results/RUN-005/`. F-014, F-015, F-016 |
+| RUN-006 | 2026-11-28 13:21 | v3.6 (full sample + M-04 full), code SHA-256 `9c88a7d75886b62d…` (code cells + `src/data_quality.py`) | NVDA | 2026-10-21 → 2026-11-27, 27 sessions (back-fill included, 210-bar early close), 25 test days | New baseline (D-029). Realized EGARCH `t-REG`, multi-step log score (D-028), gate D-030. Reproduces RUN-005 on the three pre-back-fill test days. Tables in `results/RUN-006/`. F-017, F-018 |
 
 ## RUN-001 — single-day visual backtest, 2026-11-25 open
 
@@ -894,3 +895,235 @@ and completed 2026-11-27. G-07 was re-run on 2026-11-28
 
 L-008 is resolved for NVDA; the SPY and ORCL gaps of F-014 remain. RUN-004 and RUN-005 used the
 database before the back-fill (D-026).
+
+## RUN-006 — full sample (new baseline), M-04 full (Realized EGARCH)
+
+| Item | Setting |
+|------|---------|
+| Data | NVDA, 2026-10-21 → 2026-11-27 (`FECHA_FIN = None`), **27 sessions** (26 × 390 bars + the 210-bar early close of 2026-11-27), back-filled 10-28/29 included, `DQ_SESIONES_CONOCIDAS = []` (D-029). 25 test days. One isolated print repaired (2026-11-10 13:00, D-017) |
+| Production variants | `t`, `FHS`, `Normal`, `t-sinGap`, `t-rolling`, unchanged from RUN-005. New column: the multi-step log score `ls_cum` |
+| M-04 variants | `t-PK`, `t-E0` (1-step, D-023, unchanged) and **`t-REG`** (Realized EGARCH, 1-step and multi-step, D-028) |
+| Decision rules (fixed before the run) | D-028 for `t-REG`; D-023 and the M-03 test re-run unchanged (D-029). All verdicts are provisional below 60 test days |
+| Gate | Blocking (D-024, D-030): the RUN-005 checks plus GATE-REG and NULL-REG |
+| Code | SHA-256 `9c88a7d75886b62d…` (code cells + `src/data_quality.py`). `python -m pytest tests -q` → 38 passed |
+| Run time | Full notebook 1 h 53 min. Gate about 1 h (GATE-REG 735 s, NULL-REG 646 s); walk-forward per variant 485–556 s (`t` 507 s, `t-REG` 528 s) |
+
+### F-017 — Full-sample baseline (25 test days): production unchanged, M-03 and D-023 still open
+
+**a) Data.** G-07 on the NYSE calendar alone: 27/27 sessions, **0 ERROR**, 11 days with a WARN
+(11 zero-range bars with volume and the 2026-11-10 isolated print; `calidad_datos.csv`,
+`calidad_incidencias.csv`). The added sessions contain the month's largest moves:
+
+| Session | Overnight gap | Open → close | Context |
+|---------|---------------|--------------|---------|
+| 2026-11-12 | −14.1 % | +11.2 % | CEO resignation announced on 11-12 (press reports) |
+| 2026-11-20 | −1.7 % | −12.4 % | — |
+| 2026-11-23 | **+32.8 %** (125.79 → 167.04) | −1.1 % | Not found in press reports |
+| 2026-11-25 | −7.4 % | +3.7 % | — |
+
+The closes of 11-16, 11-17 and 11-18 in the database match press reports to within 0.1 $. The
+11-20 close and the 11-23 open could not be checked against an independent source. G-07 does not
+test overnight gaps, so a +33 % gap passes it (L-015). The bar volumes are also irregular: the
+median bar has 0.1–1 M shares, but a few bars per day carry 50 M–2 B. The model does not use
+volume. All numbers below include these days.
+
+**b) Reproducibility (D-029).** The wf logs of the 2026-10-23, 10-26 and 10-27 test days are
+identical to RUN-005's for all seven variants (`t`, `FHS`, `Normal`, `t-sinGap`, `t-rolling`,
+`t-PK`, `t-E0`). This covers the per-day fits and the opening layers. From 10-28 on the windows
+contain the back-filled sessions and differ from RUN-004/005 (D-026).
+
+**c) Headline metrics, RUN-006 (25 test days) against RUN-005 (22)** (`linea_base_vs_run005.csv`)
+
+| Metric | `t` | `FHS` | `Normal` | `t-sinGap` | `t-rolling` | `t-REG` | RUN-005 `t` |
+|--------|-----|-------|----------|------------|-------------|---------|-------------|
+| 1-step n | 9,545 | 9,545 | 9,545 | 9,545 | 9,545 | 9,545 | 8,558 |
+| 1-step hit / Kupiec p | 4.58 % / 0.055 | 5.31 % / 0.17 | 4.78 % / 0.31 | 4.60 % / 0.069 | 4.74 % / 0.23 | 4.67 % / 0.14 | 4.62 % / 0.098 |
+| 1-step KS p | 0.0004 | 0.85 | 2·10⁻⁶ | 0.0004 | 0.0003 | 0.0001 | 0.0003 |
+| Opening hit / Kupiec p / KS p | 5.33 % / 0.68 / 0.18 | 6.80 % / **0.032** / 0.10 | 5.87 % / 0.29 / 0.96 | 5.60 % / 0.46 / 0.15 | 7.33 % / **0.006** / **0.011** | 4.40 % / 0.44 / 0.15 | 5.15 % / 0.86 / 0.13 |
+| Close: h with Kupiec Holm < 0.05 | 0 / 30 | 0 | 0 | 0 | 0 | 0 | 0 |
+| Close: h with KS Holm < 0.05 | 17 / 30 | 0 | 21 | 17 | 18 | 17 | 16 |
+| Close: mean hit | 4.30 % | 4.69 % | 4.19 % | 4.30 % | 4.86 % | 4.57 % | 4.60 % |
+
+The production picture of F-013 holds with three more days and the back-filled windows. `t`
+covers at the 95 % level everywhere: the opening at 5.33 %, Kupiec-Holm 0/30 on the close. Its KS
+rejections on the close (17/30) and on the 1-step body are the zero-mean drift of F-012,
+accepted in D-019. The 1-step Kupiec p of `t` falls from 0.098 to 0.055 (4.58 % hits, a slight
+over-coverage). FHS loses its opening calibration (6.80 %, p = 0.032).
+
+**d) M-03 test, re-run unchanged** (D-029; the check fixed in the roadmap after v3.4;
+`m03_dm_apertura.csv`, `m03_m1.csv`)
+
+| Comparison | Segment | Mean (log-points/min) | DM | p | Days in favour of the gap |
+|------------|---------|-----------------------|----|---|---------------------------|
+| `t` − `t-sinGap` | opening (m ≤ 30) | **−0.0205** | −1.91 | 0.069 | 5 / 25 |
+| `t` − `t-sinGap` | all | −0.0016 | −1.97 | 0.061 | 5 / 25 |
+
+Alongside the test (not the rule):
+- hits at m = 1: `t` 1, `t-sinGap` 3, `t-rolling` 4, `t-REG` 1, against 1.25 expected;
+- Spearman(|gap|, |r_09:31|/σ) = +0.17 (p = 0.42).
+
+On 25 days the gap term does not improve the opening density forecast. If anything it worsens it,
+on 20 of 25 days, though not significantly at 5 %. The opening layer of `t` now has a median
+C = 1.75, driven by a few very large gaps (x = 3.38 on 11-23, 2.16 on 11-25). This repeats L-009:
+the data identify the total opening factor, not the split between A and C. Production keeps the
+gap until the binding run.
+
+**e) D-023, re-run unchanged** (`m04_dm.csv`, `m04_1step.csv`, `m04_parametros.csv`)
+
+| Comparison | Segment | Mean | DM | p | Days in favour |
+|------------|---------|------|----|---|----------------|
+| **`t-PK` − `t`** | **all (primary)** | **+0.0072** | 3.63 | **0.0013** | 20 / 25 |
+| `t-PK` − `t` | opening | +0.0231 | 1.39 | 0.18 | 19 / 25 |
+| `t-PK` − `t-E0` | all | +0.0077 | 4.29 | 0.0003 | 21 / 25 |
+| `t-E0` − `t` | all | −0.0006 | −0.97 | 0.34 | 8 / 25 |
+
+The forecast gain from the range is stronger than in RUN-005 (p 0.022 → 0.0013). The δ estimates
+are unchanged: median 0.130, robust t > 1.96 in 18/25 windows, in-sample LR > 3.84 in 25/25.
+
+The guard fails by a hair: the 1-step Kupiec p of `t-PK` (all) is **0.0494**. That is 436 hits
+against 437 for `t`, whose own p is 0.055, so the guard fails on the slight over-coverage that
+`t-PK` shares with production, not on anything the range changed. Opening Kupiec p = 0.80. **By
+the letter of D-023 the rule does not pass on this run (provisional, < 60 days).** D-023 has no
+binding consequence before 60 days. M-04 had already moved on (D-027), and its multi-step
+successor is judged by D-028.
+
+**Conclusions**
+
+1. **The production model is stable on the full sample.** Three days of RUN-005 reproduce
+   exactly; coverage holds; the KS rejections are the drift of D-019.
+2. **M-03 is still unproven and now leans negative** (opening DM −0.021, p = 0.069). The
+   binding test is the one at 60+ days.
+3. **The range's 1-step information is confirmed** (DM p = 0.0013, 20/25 days). The D-023 guard
+   failure is a coverage borderline shared with production.
+
+### F-018 — M-04 full: the Realized EGARCH improves the 1-step forecast but not the multi-step one (D-028 does not pass, provisional)
+
+**a) Design evidence** (in-sample, real training windows and synthetic data only, before any
+out-of-sample result; see methodology § 5c and D-028):
+- With the plain high/low range, 0.7 % of bars have |r| above the range and the measurement
+  residuals had skewness −4. With the range extended to the previous close (`P*`) the skewness is
+  +0.2, and σ_u falls from 0.57 to 0.50.
+- `δ ln(1 + e²)` with δ ≤ φ prevents the filter collapse of § 5b.
+- The gate DGP uses the median parameters of 9 real training fits.
+
+**b) Gate** (`gate_sintetico.csv`, `gate_informativo.csv`). The blocking gate passed 24/24.
+
+| Run | 1-step KS p (all / opening) | Close KS min Holm | Other |
+|-----|-----------------------------|-------------------|-------|
+| GATE-REG (Realized EGARCH DGP, fit `t-REG`) | 0.73 / 0.73 | 1 | κ̂ median 0.164 against 0.16 (ratio 1.03); t_κ > 1.96 in 25/25 |
+| NULL-REG (production DGP, fit `t-REG`) | 0.98 / 0.20 | 1 | κ̂ median 0.037, t_κ > 1.96 in 36 % of windows (informative) |
+| DIAG-REG (Realized EGARCH DGP, fit `t`), informative | **0.048** / 0.80 | 1 | `t` falls back to GARCH(1,1) in 11/25 windows |
+
+Informative results:
+- **High/low PITs of `t-REG` on its own DGP reject** (min Holm p ≈ 10⁻⁴). Expected: the bridge
+  is not the DGP's range mechanism (L-014).
+- **POWER-REG** (25 synthetic days, one seed): mean +0.012, p = 0.20.
+- **SIZE-REG** (the D-028 DM on the production DGP, where the range carries no extra information):
+  mean **+0.016, p = 0.021**. On this seed `t-REG` beats `t` even when the range adds nothing,
+  and by more than on its own DGP. In development the same check gave p = 0.70. See L-013.
+
+**c) Power of the D-028 test** (`scripts/m04_potencia_regarch.py`, 8 seeds × 60 synthetic days,
+`m04full_potencia.csv`; run before RUN-006)
+
+| Origin set | Power, 25 days | Power, 60 days | Mean difference | Median p (60 days) |
+|------------|----------------|----------------|-----------------|--------------------|
+| 09:30 | 0 / 8 | 0 / 8 | ≈ 0 | 0.60 |
+| 12:00–13:00 | 2 / 8 | 4 / 8 | +0.010 | 0.12 |
+| **10:00–15:15 (rule)** | **4 / 8** | **7 / 8** | +0.013 | 0.0015 |
+| All origins | 5 / 8 | 7 / 8 | +0.012 | 0.0014 |
+
+With 25 days a true effect of the DGP's size is detected half the time.
+
+**d) Decision rule of D-028** (fixed before the run; DM on the daily mean multi-step log score
+`ls_cum`, h = 1..30, `t-REG` − `t`; `m04full_dm_multipaso.csv`, `m04full_dm_por_h.csv`,
+`m04full_regla_D028.csv`)
+
+| Segment | Mean (log-points per origin and h) | DM | p | Days in favour |
+|---------|------------------------------------|----|---|----------------|
+| **10:00–15:15 (rule)** | **+0.0065** | 0.91 | **0.37** | 14 / 25 |
+| 09:30 (no-harm condition) | −0.0236 | −0.25 | 0.81 | 21 / 25 |
+| All origins (secondary) | +0.0054 | 0.68 | 0.50 | 15 / 25 |
+| 10:00–15:15, h 1–5 / 6–15 / 16–30 | +0.0050 / +0.0018 / +0.0102 | — | 0.39 / 0.81 / 0.28 | — |
+
+| Condition | Result |
+|-----------|--------|
+| (1) Intraday DM: mean > 0 | ✅ +0.0065 |
+| (1) Intraday DM: p < 0.05 | ❌ p = 0.37 |
+| (2) 09:30: no significant loss | ✅ (mean −0.024, p = 0.81) |
+| (3) 1-step Kupiec p > 0.05, all / opening | ✅ 0.138 / 0.442 |
+| (4) Close horizons with Kupiec Holm < 0.05 ≤ those of `t` | ✅ 0 against 0 |
+| (5) Walk-forward time ≤ 2 × `t` | ✅ 528 s against 507 s (1.04 ×) |
+
+**The rule does not pass on 25 days (provisional).** Production stays `t`. The binding verdict
+is the first run with ≥ 60 test days, with the rule unchanged (D-028).
+
+**e) 1-step and calibration (secondary)** (`m04full_dm_1step.csv`, `m04full_calibracion.csv`)
+
+| Comparison | Segment | Mean (log-points/min) | DM | p | Days in favour |
+|------------|---------|-----------------------|----|---|----------------|
+| `t-REG` − `t` | all | **+0.0112** | 6.48 | **10⁻⁶** | 23 / 25 |
+| `t-REG` − `t` | opening (m ≤ 30) | +0.0420 | 2.91 | 0.008 | 21 / 25 |
+| `t-REG` − `t` | rest (m > 30) | +0.0086 | 5.34 | 2·10⁻⁵ | 22 / 25 |
+| `t-REG` − `t-PK` | all | +0.0040 | 3.51 | 0.002 | 16 / 25 |
+
+| Metric | `t` | `t-REG` |
+|--------|-----|---------|
+| 1-step KS p (all) | 0.0004 | 0.0001 |
+| Close: h with KS Holm < 0.05 | 17 | 17 |
+| Close: mean hit | 4.30 % | 4.57 % |
+| High / low: h with KS Holm < 0.05 | 15 / 25 | 16 / 25 |
+
+As a 1-step forecaster the Realized EGARCH is the best variant so far. It beats production on 23
+of 25 days and beats the EGARCH-X `t-PK` too, with the same calibration. The 1-step forecast
+conditions on the range of the bar just observed. Beyond one step the future ranges have to be
+simulated, and in the simulated paths the measurement surprise `u` is independent noise. The
+gain then shrinks to +0.005–0.010 per (origin, h), not significant.
+
+Part of the difference in significance is sample density. The 1-step test uses all 390
+minutes of each day; the multi-step test uses 22 origins per day, whose 30 horizons are strongly
+correlated. At h = 1 the two scores are the same quantity.
+
+**f) Parameters** (`m04full_parametros.csv`, 25 windows)
+
+| Parameter | Median | Range / count |
+|-----------|--------|---------------|
+| κ | 0.174 | 0.096–0.249; robust t > 1.96 in **25/25** (t from 3.2 to 6.6) |
+| β | 0.986 | 0.977–0.992 |
+| α / γ | 0.116 / −0.006 | **α = \|γ\| in 0/25 windows** (EGARCH-X: 19/22 in F-015) |
+| φ / δ | 1.001 / 0.976 | δ = φ (no-collapse bound) in 12/25 |
+| λ (opening term) | 0.63 | 0.01–1.35 |
+| σ_u | 0.487 | 0.451–0.531 |
+| ν | 11.1 | 6.2–18.1 (production `t`: 8.95) |
+| Return log-likelihood, `t-REG` − `arch` | +6.9 | negative in 1/25 |
+
+The measurement equation does what F-015 asked of it. The range surprise feeds the variance in
+every window, and the return's news coefficient α no longer sits on its bound. The no-collapse
+bound δ ≤ φ binds in half the windows, where the standard errors are not valid. As with `t-PK`,
+ν rises: part of the fat tails is variance change the range already shows.
+
+**g) Robustness** (post-hoc, not part of the rule; computed from `m04full_ls_por_dia.csv`)
+- Intraday segment, leaving out any one day: p from 0.22 to 0.64, mean from +0.002 to +0.009.
+  Without 11-12, 11-20 and 11-23: +0.0094, p = 0.22. Sign test 14/25: p = 0.69. There is no
+  hidden significant effect.
+- 09:30 origin: `t-REG` is better on 21/25 days (sign test p = 0.0009, median +0.060). One day
+  decides the mean: 2026-11-12, −14 % gap, difference −2.28. Without 11-12, 11-20 and 11-23 the
+  mean is +0.055, p = 0.10. The power study gives this origin no power under the DGP, so this is
+  a pattern to watch, not a finding.
+
+Figure: `m04full_realized_egarch.png` (daily difference in the rule segment, difference by
+horizon, κ̂ ± 1.96 se per window).
+
+**Conclusions**
+
+1. **The pre-registered rule does not pass on 25 days.** The multi-step gain intraday is positive
+   but small and not significant (p = 0.37). With the test's power at 25 days (about 50 %), this
+   does not rule out an effect of the synthetic size; the binding run at 60 days has a power of
+   about 7/8.
+2. **The Realized EGARCH is a clear 1-step improvement** (p = 10⁻⁶ against `t`, p = 0.002 against
+   `t-PK`). It solves the structural problem of the EGARCH-X: κ is significant in every window
+   and α no longer binds.
+3. **The size check is a warning for the binding verdict.** On one seed of the production DGP,
+   `t-REG` beats `t` multi-step (p = 0.021) although the range carries no extra information.
+   A pass at 60 days would then not by itself show that the range information carries to the
+   multi-step forecast. A multi-seed size study is needed first (L-013, roadmap).
+4. **Production stays `t`.** `t-REG` stays in the pipeline unchanged until the binding run.

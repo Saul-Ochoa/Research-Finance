@@ -1,0 +1,10 @@
+,t,t-REG
+close: h con Kupiec Holm < 0.05,0.0,0.0
+close: h con KS Holm < 0.05,17.0,17.0
+close: hit medio,0.04302721088435373,0.045691609977324264
+high: h con KS Holm < 0.05,15.0,16.0
+low: h con KS Holm < 0.05,25.0,25.0
+1-step Kupiec p (todas),0.0553122931400347,0.13801205509450193
+1-step Kupiec p (apertura),0.6784605870756248,0.4418941259600062
+1-step KS p (todas),0.0004303696464344191,9.067726684038289e-05
+walk-forward (s),506.6201159954071,528.1142387390137

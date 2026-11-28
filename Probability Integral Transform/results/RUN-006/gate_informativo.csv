@@ -1,0 +1,13 @@
+corrida,dato,valor
+NULL-REG,fracción de ventanas con t_κ > 1.96,0.36
+NULL-REG,κ mediana,0.036627409470016005
+POWER-REG (25 días),DM t-REG − t intradía: media,0.01204948477370143
+POWER-REG (25 días),DM t-REG − t intradía: p,0.1988571645999256
+SIZE-REG,DM t-REG − t intradía (DGP producción): p,0.021053939869756403
+GATE-REG,"KS high, min Holm",8.539891194086352e-05
+GATE-REG,"KS low, min Holm",8.550168087977177e-05
+NULL-REG,"KS high, min Holm",1.0
+NULL-REG,"KS low, min Holm",1.0
+DIAG-REG,KS 1-step (todas),0.048412472434659515
+DIAG-REG,KS 1-step (apertura),0.8004834994692898
+DIAG-REG,"KS close, min Holm",1.0

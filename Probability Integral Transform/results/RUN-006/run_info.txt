@@ -1,0 +1,25 @@
+v3.6 (muestra completa + Realized EGARCH)
+RUN-006
+code_sha256=9c88a7d75886b62d78992f8ffe5d1cb72c2988182efe1abfcf429f5d4212b899
+data=2026-10-21 09:30 → 2026-11-27 12:59 days=27 test_days=25
+variantes={'t': {'spec': {'mean': 'Zero', 'dist': 't', 'innov': 't'}, 'u_metodo': 'resid', 'u_ventana': 'expanding', 'x_open': 'gap', 'A_max': 10.0, 'C_max': 10.0, 'min_dias_x': 5}, 'FHS': {'spec': {'mean': 'Zero', 'dist': 'normal', 'innov': 'fhs'}, 'u_metodo': 'resid', 'u_ventana': 'expanding', 'x_open': 'gap', 'A_max': 10.0, 'C_max': 10.0, 'min_dias_x': 5}, 'Normal': {'spec': {'mean': 'Zero', 'dist': 'normal', 'innov': 'normal'}, 'u_metodo': 'resid', 'u_ventana': 'expanding', 'x_open': 'gap', 'A_max': 10.0, 'C_max': 10.0, 'min_dias_x': 5}, 't-sinGap': {'spec': {'mean': 'Zero', 'dist': 't', 'innov': 't'}, 'u_metodo': 'resid', 'u_ventana': 'expanding', 'x_open': None, 'A_max': 10.0, 'C_max': 10.0, 'min_dias_x': 5}, 't-rolling': {'spec': {'mean': 'Zero', 'dist': 't', 'innov': 't'}, 'u_metodo': 'resid', 'u_ventana': 'rolling', 'x_open': None, 'A_max': 3.0}, 't-REG': {'spec': {'mean': 'Zero', 'dist': 't', 'innov': 't'}, 'motor': 'regarch', 'u_metodo': 'resid', 'u_ventana': 'expanding', 'x_open': 'gap', 'A_max': 10.0, 'C_max': 10.0, 'min_dias_x': 5}}
+variantes_1step={'t-PK': {'spec': {'mean': 'Zero', 'dist': 't', 'innov': 't'}, 'motor': 'propio', 'vol_x': 'parkinson', 'u_metodo': 'resid', 'u_ventana': 'expanding', 'x_open': 'gap', 'A_max': 10.0, 'C_max': 10.0, 'min_dias_x': 5}, 't-E0': {'spec': {'mean': 'Zero', 'dist': 't', 'innov': 't'}, 'motor': 'propio', 'vol_x': None, 'u_metodo': 'resid', 'u_ventana': 'expanding', 'x_open': 'gap', 'A_max': 10.0, 'C_max': 10.0, 'min_dias_x': 5}}
+fecha_fin=None dq_errores=0 dq_warn=12
+m04_regla_D023=no pasa
+m04_full_regla_D028_provisional=no pasa
+m03_dm_apertura_p=0.06882 media=-0.02050
+tiempos_wf_s={'t': 507, 'FHS': 485, 'Normal': 523, 't-sinGap': 556, 't-rolling': 543, 't-REG': 528}
+ticks_reparados=1
+G-07: sin errores de calidad de datos: True
+Limpieza idempotente (no quedan prints aislados > 5 %): True
+Capa de apertura: tamaños, default y sin warnings: True
+wf_df_a ≥ 2,000 obs (cada variante): True
+wf_df_b ≥ 8,000 obs (cada variante): True
+Kupiec/Christoffersen p finitos: True
+Log score multi-paso finito (t, Normal, t-REG): True
+Synthetic gate t y FHS (capa v3.4): KS p > 0.05: True
+Synthetic gate M-04 base (GATE-PK, NULL-PK, POWER-PK): True
+Synthetic gate M-04 full (GATE-REG, NULL-REG): True
+M-04: t-PK y t-E0 con 25/25 días OK: True
+M-04 full: t-REG con 25/25 días OK y optimizador OK: True
+Reproduce RUN-005 en los días previos al back-fill (D-029): True

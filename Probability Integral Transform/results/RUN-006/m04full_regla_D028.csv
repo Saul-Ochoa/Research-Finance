@@ -1,0 +1,8 @@
+,0
+DM t-REG − t (intradía): media > 0,True
+DM t-REG − t (intradía): p < 0.05,False
+Apertura: sin pérdida significativa (no [media < 0 y p < 0.05]),True
+Kupiec 1-step t-REG (todas) p > 0.05,True
+Kupiec 1-step t-REG (apertura) p > 0.05,True
+Close acumulado: h con Kupiec Holm < 0.05 no más que t,True
+Costo: walk-forward t-REG ≤ 2× t,True

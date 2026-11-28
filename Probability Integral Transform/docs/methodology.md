@@ -1,9 +1,11 @@
-# Methodology — `modelo1.ipynb` (v3.5)
+# Methodology — `modelo1.ipynb` (v3.6)
 
-This document describes **what the notebook does in v3.5** (RUN-005, 2026-11-27), step by step.
-v3.5 keeps the v3.4 production model unchanged and adds three things: an automatic data-quality
-check (G-07, § 3), a first realized-volatility variant with the Parkinson range (M-04, § 5b) and a
-synthetic gate that stops the pipeline when it fails (§ 10).
+This document describes **what the notebook does in v3.6** (RUN-006, 2026-11-28), step by step.
+v3.6 keeps the v3.4 production model unchanged. It runs on the full sample (D-029) and adds a
+Realized EGARCH with a measurement equation for the range, which forecasts several steps ahead
+(M-04 full, § 5c), together with an exact multi-step log score (§ 10). v3.5 added the
+data-quality check (G-07, § 3), the 1-step Parkinson variant (M-04 base, § 5b) and the blocking
+synthetic gate (§ 10).
 The reviewed v3.1 is archived as `notebooks/archive/modelo1_v3.1.ipynb`, and its defects are
 catalogued in [`model_review.md`](model_review.md). Why each choice was made is in
 [`decisions.md`](decisions.md) (D-xxx); what it produced is in [`results.md`](results.md) (F-xxx).
@@ -180,6 +182,47 @@ predicts the production model's out-of-sample |z_t|: OLS of `|z_t|` on
 `ln(P_{t−1} / (σ_{t−1} f_{t−1})²)` and `|z_{t−1}|` within each day, with standard errors clustered
 by day. If the model already used the previous bar well, both slopes would be zero.
 
+## 5c. M-04 full: Realized EGARCH (D-028, multi-step)
+
+The EGARCH-X of § 5b uses the range only as a regressor, so it cannot forecast beyond one step.
+The Realized EGARCH (Hansen & Huang, 2016; the Realized GARCH of Hansen, Huang & Shek, 2012, with
+an EGARCH variance equation) adds a **measurement equation** that models the range itself:
+
+```
+r_t     = √h_t · e_t
+ln h_t  = ω + β ln h_{t−1} + α(|e_{t−1}| − √(2/π)) + γ e_{t−1} + κ u_{t−1}        (variance)
+ln P*_t = ξ + φ ln h_t + δ ln(1 + e_t²) + λ g(m_t) + u_t,   u_t ~ N(0, σ_u²)     (measurement)
+```
+
+`u_t` is the range surprise: how much larger the bar's range was than the variance and the
+return's own size predict. κ is how much of that surprise feeds the next variance. With κ = 0 the
+variance part is exactly `arch`'s EGARCH (a unit test pins σ_t to 1e-9) and the two equations
+separate. The variant is `t-REG`.
+
+| Part | Specification |
+|------|---------------|
+| Range measure | `P*_t = (100 ln(H*_t / L*_t))² / (4 ln 2)` with `H* = max(H_t, C_{t−1})`, `L* = min(L_t, C_{t−1})` within the day (`parkinson_cc`). The range then covers the same interval as the close-to-close return, so `range* ≥ \|r_t\|` always. With the plain high/low range, 0.7 % of NVDA bars have \|r\| above the range (jumps between the previous close and the open), and those bars gave measurement residuals with skewness −4; with `P*` the skewness is +0.2 (training windows, F-018). The first bar of the day uses H/L only |
+| Measurement function | `δ ln(1 + e²)` instead of Hansen & Huang's `δ₁ e + δ₂(e² − 1)`: the range is symmetric in the sign of the return (no δ₁), and with Student-t returns a quadratic term grows too fast. As h → 0 the measurement residual is `u ≈ ln P* − (φ − δ) ln h`, so with φ ≥ δ the range pushes the variance back up and the filter cannot collapse (the failure mode of § 5b) |
+| Opening term | `g(m) = exp(−0.3 (m − 1))` for m = 1..30, 0 after. The opening bars have wider ranges than the filter's h predicts (the filter sees the raw shock, the opening layer comes later). λ absorbs that, so u has mean zero at the open. B = 0.3 is fixed (the median opening-layer B of RUN-005), so λ is the only extra parameter |
+| Zero-range bars | `u_t = 0` and no measurement likelihood for that bar |
+| Estimation | Joint maximum likelihood of both equations (`ajustar_regarch`, SLSQP), 11 parameters on the 2-day window. Starts: the `arch` EGARCH-t fit with κ = 0 and the measurement equation by OLS (the exact MLE at κ = 0), and the same with κ = 0.15. Robust (sandwich) standard errors |
+| Constraints | `α ≥ \|γ\|` (the return's news impact in simulated paths is non-negative, as in § 5b); `κ ∈ [0, 1.5]` (a larger range surprise cannot lower the variance); `0 ≤ δ ≤ φ` (no collapse, above); `β − κφ > −1` (persistence of the filter with the range observed); `σ_u ∈ [0.01, 5]`; ν > 2.05 |
+| Opening layer | The same expanding layer with the gap (§ 6), fitted on this filter's residuals |
+| Forecasts | 1-step and multi-step (D-008a). The simulator (`simular_regarch`) draws `e ~ t(ν̂)` and `u = max(σ̂_u ε, floor)`, ε ~ N(0, 1), where the floor is the physical lower bound `ln P* ≥ ln h + ln e² − ln(4 ln 2)` given the simulated return. High/low come from the same bridge as production |
+
+**Why it can replace the shock with the range.** In reduced form, with the range observed, the
+next log variance responds to the return through `α(|e| − c) − κδ ln(1 + e²) + γe`. That can be
+negative for moderate |e| although α ≥ |γ|, which is what the EGARCH-X wanted when its α sat on
+the bound in 19/22 windows (F-015). In the simulated paths the response is `α(|e| − c) + γe + κu`
+with u drawn independently, so it stays bounded.
+
+**Synthetic DGP.** `generar_sintetico_reg` draws the bars one by one from the same equations, in
+code independent of the filter and the simulator: `u` is floored as in the simulator, the bar's
+range is `√(4 ln 2 · P)`, `O_t = C_{t−1}`, and the excess of the range over |r| is split at random
+above and below. The parameters are the medians of the real training fits (9 windows, before any
+out-of-sample result): (ω, α, γ, β, κ, ξ, φ, δ, λ, σ_u) = (−0.070, 0.128, −0.006, 0.987, 0.16,
+−0.81, 1.00, 0.99, 0.56, 0.49), ν = 8.4.
+
 ## 6. Opening layer (D-012, D-015, D-016)
 
 The opening minutes are scaled by a **volatility** factor:
@@ -283,6 +326,20 @@ Leybourne & Newbold small-sample correction and a t_{n−1} reference; the test 
 unit test checks its size (about 5 % with n = 22). This is the decision rule for M-04 (D-023)
 and, at 60+ days, for M-03.
 
+**Multi-step log score (v3.6, D-028).** For each cumulative origin and horizon, `ls_cum` is the
+log of the predictive density of the realized cumulative return. Given simulated path i up to
+step h − 1, the cumulative return at h is `loc_{h,i} + s_{h,i}·e` with e from the innovation
+distribution, so the predictive density is the mixture
+`p(y) = (1/n) Σ_i f((y − loc_{h,i}) / s_{h,i}) / s_{h,i}` over the 10,000 paths
+(`log_score_mezcla`). It is exact up to Monte Carlo error, with no kernel or bandwidth; at h = 1 it
+equals the 1-step log score (unit test). FHS has no density, so it is NaN there. M-04 full is
+compared with the daily mean of `ls_cum` over a set of origins and h = 1..30, with the same DM
+test. **D-028:** primary = the origins from 10:00 to 15:15; the 09:30 origin may not be
+significantly worse; 1-step Kupiec and cumulative-close guards; runtime at most 2× `t`;
+provisional below 60 test days. The segment was chosen with a synthetic power study before the
+real-data run (`scripts/m04_potencia_regarch.py`, 8 seeds × 60 days): power 4/8 at 25 days and
+7/8 at 60 for 10:00–15:15, 2/8 and 4/8 for 12:00–13:00 alone, 0/8 for the 09:30 origin.
+
 **Synthetic gate (G-04, blocking since v3.5, D-024).** Before any real-data walk-forward, the
 same code runs on synthetic bars with the real calendar:
 
@@ -294,6 +351,9 @@ same code runs on synthetic bars with the real calendar:
 | NULL-PK | the GATE-t data (no range effect) | `t-PK` | 1-step KS p > 0.05 and \|t_δ\| > 1.96 in ≤ 20 % of the windows |
 | POWER-PK | the GATE-PK data | `t-PK` vs `t` | DM on the log score favours `t-PK` with p < 0.05 |
 | DIAG-PK | the GATE-PK data | `t` | diagnostic: do the PIT tests notice that δ is missing? |
+| GATE-REG | Realized EGARCH-t (`generar_sintetico_reg`, § 5c), the training medians, same opening and gaps | `t-REG` | 1-step KS p > 0.05 (all, opening), cumulative-close KS p > 0.05 (Holm), median κ̂ within 0.5–1.5 × 0.16 |
+| NULL-REG | the GATE-t data | `t-REG` | 1-step and cumulative-close KS p > 0.05 |
+| DIAG-REG, POWER-REG, SIZE-REG | the GATE-REG / GATE-t data | `t`; `t-REG` vs `t` | informative (D-030): the D-028 DM on 25 synthetic days, `t-REG` high/low PITs, share of NULL-REG windows with t_κ > 1.96 |
 
 If any check fails, cell 4b raises and the notebook stops (`PERMITIR_GATE_FALLIDO` overrides it,
 and the real results are then marked as not conclusive). The table is saved as
@@ -304,8 +364,8 @@ synthetic sessions, 1,000 paths, origins every 60 minutes, thresholds at 1 %) in
 expanding, A ≤ 3 vs 10, with and without the gap, and the 09:30 bar range as the covariate
 instead of the gap.
 
-**Variants in one run.** `t` (main), `FHS`, `Normal`, `t-sinGap` (C = 0) and `t-rolling` (the
-v3.3 layer), all with 1-step and cumulative forecasts; `t-PK` and `t-E0` (§ 5b) with 1-step
+**Variants in one run.** `t` (main), `FHS`, `Normal`, `t-sinGap` (C = 0), `t-rolling` (the
+v3.3 layer) and `t-REG` (§ 5c), all with 1-step and cumulative forecasts; `t-PK` and `t-E0` (§ 5b) with 1-step
 forecasts only. Everything else is identical, so differences are attributable.
 
 ## 11. Outputs and reproducibility
@@ -319,20 +379,27 @@ Each run writes to `results/RUN-xxx/`:
 - G-07: `calidad_datos.csv` (one row per session) and `calidad_incidencias.csv`;
 - M-04: `m04_diagnostico.csv`, `m04_1step.csv`, `m04_dm.csv`, `m04_parametros.csv`,
   `t-PK_wf_log.csv`, `t-E0_wf_log.csv`, `m04_parkinson.png`;
-- `run_info.txt`: SHA-256 of the code cells and `src/data_quality.py`, data range, variants and
-  the pass/fail criteria. RUN-005 also checks that its production tables equal RUN-004's (D-025).
+- M-04 full (v3.6): `m04full_dm_multipaso.csv`, `m04full_dm_por_h.csv`, `m04full_ls_por_dia.csv`,
+  `m04full_dm_1step.csv`, `m04full_calibracion.csv`, `m04full_parametros.csv`,
+  `m04full_regla_D028.csv`, `m04full_potencia*.csv` (power study), `t-REG_*.csv`,
+  `gate_informativo.csv`, `m04full_realized_egarch.png`;
+- full-sample baseline (v3.6): `m03_dm_apertura.csv`, `m03_m1.csv`, `linea_base_vs_run005.csv`;
+- `run_info.txt`: SHA-256 of the code cells and `src/data_quality.py`, data range, variants,
+  walk-forward times and the pass/fail criteria. RUN-005 checked that its production tables equal
+  RUN-004's (D-025); RUN-006 checks that its test days before the back-fill reproduce RUN-005's
+  per-day fits (D-029).
 
 The pure functions live in one notebook cell tagged `lib`; the data-quality check lives in
 `src/data_quality.py` (the first module of G-01). `tests/` checks both without a database:
 `python -m pytest tests -q`.
 
-## 12. Configuration reference (v3.5)
+## 12. Configuration reference (v3.6)
 
 | Constant | Value | Meaning |
 |----------|-------|---------|
 | `TICKER` | `"NVDA"` | Symbol |
-| `FECHA_FIN` | `"2026-11-25"` | Last date used (D-025); `None` = last completed session |
-| `RUN_ID` | `"RUN-005"` | Output folder |
+| `FECHA_FIN` | `None` | Last completed session (D-029); a date caps the sample (RUN-005: 2026-11-25) |
+| `RUN_ID` | `"RUN-006"` | Output folder |
 | `SEED` | 42 | RNG seed |
 | `N_TRAIN_DIAS_STATS` | 2 | EGARCH training days per walk-forward step |
 | `HORIZONTE_STATS` | 30 | Horizons of the cumulative forecast |
@@ -345,10 +412,12 @@ The pure functions live in one notebook cell tagged `lib`; the data-quality chec
 | `A_MAX`, `C_MAX` | 10, 10 | Numerical bounds of the opening layer |
 | `MIN_DIAS_X` | 5 | Days with a gap needed to fit C |
 | `TICK_UMBRAL_PCT`, `TICK_VENTANA` | 5.0, 2 | Isolated-print threshold (%) and reversion window (min) |
-| `DQ_SESIONES_CONOCIDAS` | 2026-10-28, 2026-10-29 | Missing sessions reported as WARN (G-07) |
+| `DQ_SESIONES_CONOCIDAS` | empty | Missing sessions reported as WARN instead of ERROR (G-07; RUN-005: 2026-10-28, 10-29) |
 | `DQ_PERMITIR_ERRORES` | `False` | Continue despite data-quality errors |
 | `PERMITIR_GATE_FALLIDO` | `False` | Continue despite a failed synthetic gate |
-| `VARIANTES_1STEP` | `t-PK`, `t-E0` | M-04 variants (1-step only) |
+| `VARIANTES_1STEP` | `t-PK`, `t-E0` | M-04 base variants (1-step only) |
+| `ORIGENES_APERTURA`, `ORIGENES_INTRADIA` | [0]; 30, 45, …, 345 | Origin sets of the D-028 rule |
+| `COSTO_MAX_D028` | 2.0 | Maximum runtime of `t-REG` relative to `t` |
 | `ALPHA_CI` | 0.95 | Interval coverage |
 | `FAIL_THRESHOLD` | 0.20 | Share of rejecting days that flags "⚠️ inestable" |
 | `VENTANA_TRAIN`, `HORIZONTE_TEST` | 1,170, 5 | Single-day visual backtest |
@@ -357,8 +426,10 @@ The pure functions live in one notebook cell tagged `lib`; the data-quality chec
 
 - It does not forecast direction. With zero mean, the cumulative PIT is rejected over a strongly
   trending month while coverage stays correct (F-012).
-- 24 days are too few to establish the gap effect (L-009). Re-running at 60+ days is the next
-  check.
+- 25 test days are too few to establish the gap effect (L-009) or to give a binding verdict on
+  the Realized EGARCH (power about one half, § 10). The binding check is the first run with 60+
+  test days.
 - The bars are vendor aggregates (L-006, L-008); no event calendar is used (L-007).
-- The Parkinson variant has no multi-step forecast yet (§ 5b, L-010), so it cannot replace the
-  production model, whatever its 1-step result.
+- The Parkinson EGARCH-X has no multi-step forecast (§ 5b, L-010). The Realized EGARCH has one
+  (§ 5c), but its high/low paths still come from the production bridge, not from its own range
+  model.
