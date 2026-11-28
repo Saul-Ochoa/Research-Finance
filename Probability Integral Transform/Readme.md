@@ -34,9 +34,8 @@ regular sessions (1-minute log-returns in %, overnight gaps removed). Scale the 
 `f(m) = 1 + (A + C·x)·exp(−B(m−1))`, where `x = ln(1 + |overnight gap %|)` is known at 09:30 and
 A, B, C are fitted on the standardized residuals of all previous days. Simulate 10,000 paths with
 the factor inside the variance recursion, fill each minute with a 20-step Brownian bridge for
-high/low, and score the realized bars by their PIT. The step-by-step description in
-[docs/methodology.md](docs/methodology.md) is of v3.1; its header lists what changed since, and
-the setup tables in [docs/results.md](docs/results.md) give each run's exact configuration.
+high/low, and score the realized bars by their PIT. The model forecasts volatility, not
+direction (D-019). Full detail: [docs/methodology.md](docs/methodology.md).
 
 ## Latest run (RUN-004, NVDA, 2026-10-21 → 2026-11-25)
 
@@ -53,11 +52,11 @@ Details, per-day 09:31 table and figures: [docs/results.md](docs/results.md) (F-
 
 | File | Contents |
 |------|----------|
-| [docs/methodology.md](docs/methodology.md) | What the notebook does, step by step |
+| [docs/methodology.md](docs/methodology.md) | What the notebook does (v3.4), step by step |
 | [docs/model_review.md](docs/model_review.md) | Defects R-01…R-15 of the original notebook, with evidence and fixes |
 | [docs/improvement_roadmap.md](docs/improvement_roadmap.md) | Prioritized improvements, what is done, references |
 | [docs/results.md](docs/results.md) | Run log and findings F-001…F-013 |
-| [docs/decisions.md](docs/decisions.md) | Design decisions D-001…D-018 (append-only) |
+| [docs/decisions.md](docs/decisions.md) | Design decisions D-001…D-020 (append-only) |
 | [docs/limitations.md](docs/limitations.md) | What the study cannot claim, L-001…L-009 |
 
 ## Repository layout

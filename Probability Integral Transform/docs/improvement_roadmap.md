@@ -6,7 +6,8 @@ Proposed changes to `modelo1.ipynb`, in priority order. IDs `R-xx` refer to
 **Status (2026-11-27, v3.4 / RUN-004).** Done: Phase 0 (I-01…I-05), E-01, E-05a, E-07 (Holm), the
 rolling origins, G-03 (partial: `tests/`), G-04, M-02 (t and FHS, D-011), M-03 (overnight gap only,
 D-015) and an expanding-window parametric opening layer (a step toward M-01, D-016). Everything else
-below is still *(planned)*. Results: [`results.md`](results.md) F-005…F-013.
+below is still *(planned)*. Results: [`results.md`](results.md) F-005…F-013. Current priorities:
+see [Priorities after v3.4](#priorities-after-v34-set-2026-11-27).
 
 The order matters. Phase 0 makes the backtest produce valid numbers. Without it, no later model
 change can be evaluated.
@@ -115,6 +116,50 @@ training windows (5, 10, 20 days), because 2–3 days of 1-minute data is a shor
 | G-04 | Synthetic-data check: simulate from a known seasonal GARCH, run the full pipeline, and verify that the PITs are uniform. This proves the evaluation code works before real data are used |
 | G-05 | Seeds with `np.random.default_rng(...).spawn()`. Remove the global warning suppression |
 | G-06 | `requirements.txt` with pinned `arch`, `pandas`, `scipy`, `statsmodels`, `sqlalchemy`, `psycopg2`, `python-dotenv` |
+| G-07 | **Automatic data-quality check** at load time, before any fit. For every NYSE business day in the requested range: alert if the day is missing or has fewer bars than expected (390, or 210 on early-close days such as 2026-11-27 and 2026-12-24). Also flag duplicated timestamps, OHLC inconsistencies (`low ≤ open, close ≤ high`), zero-range bars at 09:30 and the isolated prints repaired by D-017. Output: a per-day table saved with each run and a hard stop (or an explicit override) when a session is missing. Motivated by the missing 2026-10-28 / 10-29 sessions (L-008), an ingestion problem on the data server *(planned)* |
+
+## Priorities after v3.4 (set 2026-11-27)
+
+v3.4 is tagged `v3.4-calibrated`: the 1-step forecast and the opening are calibrated at the 95 %
+level (F-013). The priorities change accordingly.
+
+**1. Accumulate data to 60+ sessions and re-run the walk-forward (with G-07 first).** The main
+open question is M-03: on 22 days the gap effect cannot be told apart from noise (F-013, L-009).
+To avoid choosing the test after seeing the data, the check is fixed now:
+- run `t` against `t-sinGap` on the same days;
+- compare the out-of-sample log score of the opening 1-step forecasts (m ≤ 30) with a
+  Diebold-Mariano test across days (E-04, E-06);
+- report the m = 1 hit counts and the Spearman correlation between |gap| and the 09:31 move
+  alongside, not as the decision rule.
+
+Hit counts alone have little power at m = 1 (about 1 expected hit per 22 days). Keep the
+variants and the code unchanged between re-runs so the comparison stays clean.
+
+**2. Realized measures from high/low (M-04).** Use the bar's range, not only the close. The arch
+limitation of D-015 applies here too: an exogenous variable enters only the mean. Steps, from
+cheapest to most costly:
+- *Diagnostic.* On the standardized residuals, regress |z_t| on
+  `ln(Parkinson_{t−1} / σ²_{t−1})`, where `Parkinson = (ln H/L)² / (4 ln 2)`. If the previous
+  bar's range adds nothing beyond σ_t, stop here.
+- *EGARCH-X.* Add `δ · ln(Parkinson_{t−1})` to the log-variance recursion. This needs our own
+  likelihood (or a custom arch volatility process). The simulator already reproduces the
+  recursion (D-013), but it would then need simulated ranges, which the bridge provides.
+- *Realized GARCH* (Hansen, Huang & Shek, 2012) with the Parkinson or Garman-Klass variance as
+  the measurement equation.
+
+Caveats: bid-ask bounce inflates 1-minute ranges (M-06), and zero-range bars occur (the
+2026-11-12 09:30 bar), so the log needs a floor.
+
+**3. Full-day seasonality (M-01) vs the 2-parameter opening layer.** Today f = 1 after 10:00, so
+the afternoon and closing rise is left to the EGARCH. Options:
+- 390 free factors: with 22–60 days, each minute's factor comes from 22–60 observations.
+  That is a standard error of about 15 % to 10 % per factor, which is noisy.
+- A Fourier flexible form (Andersen & Bollerslev, 1997): 6–10 parameters over the whole day,
+  estimated on the same expanding pool of standardized residuals. This is the middle ground.
+
+Decision rule: the 1-step PIT by time-of-day block (including 15:30–16:00) and the log score
+must improve on the current layer out of sample. Also report how much of the rest-of-day KS
+rejection (now attributed to the drift, F-012) remains.
 
 ## Suggested sequence
 

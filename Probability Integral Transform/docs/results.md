@@ -548,6 +548,32 @@ close rejections, a mean PIT of 0.498, more upper-tail than lower-tail hits, and
 KS p of 0.998. Its good cumulative numbers are therefore partly the same regime capture. A
 centred pool would separate the two effects; it was not run in v3.4.
 
+**Interpretation of the cumulative rejections (added 2026-11-27, D-019).**
+
+> **The failure at cumulative horizons comes from the trending market regime, not from the
+> variance specification. The model is calibrated for volatility, not to predict long-run
+> direction.**
+
+The evidence for this reading:
+
+1. **Coverage holds at every horizon.** Kupiec-Holm rejects 0/30 on the close for every
+   zero-mean variant (F-013 g). A misspecified variance would show up as too many or too few
+   hits, and it does not.
+2. **The rejections are a shift, not a width problem.** The mean close PIT is 0.459 rather than
+   0.5, and lower-tail hits exceed upper-tail hits (2.58 % against 2.01 %). Realized returns sit
+   below the median of a correctly sized distribution.
+3. **They grow with the horizon.** The rejections are at h = 15–30 only. A drift accumulates
+   like h, while the forecast spread grows like √h.
+4. **The variance side does not change them.** The zero-mean results agree to the third decimal
+   across three different opening layers (t, t-sinGap, t-rolling) and across code versions
+   (RUN-003 ablation). Adding a constant mean, without touching the variance, removes all of
+   them (0/30 in RUN-003).
+
+The same drift explains the rest-of-day 1-step KS rejection under t (D = 0.025, against 0.011
+with μ), while the 1-step hit rate is 4.57 %. Per D-019, the model is **not** changed to remove
+these rejections. Zero mean is the intended specification for a volatility forecast at this
+frequency.
+
 <a id="f-013"></a>
 
 ### F-013 — M-02 + M-03 final results (zero mean, gap, expanding layer)
