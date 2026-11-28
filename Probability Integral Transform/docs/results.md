@@ -11,6 +11,7 @@ changes a conclusion adds a new entry that supersedes the old one. Old entries a
 | RUN-002 | 2026-11-27 12:59 | v3.2 (Phase 0), code SHA-256 `1eb5a70ef04a1424…` | NVDA | same 24 days, `market_session='REGULAR'`, 390 bars/day | First valid calibration report. Tables in `results/RUN-002/` |
 | RUN-003 | 2026-11-27 16:29 | v3.3 (M-02), code SHA-256 `7a10a54d18559bf8…` | NVDA | same 24 days | Normal vs t vs FHS, AR(1) mean, parametric U-shape (D-011…D-013). Tables in `results/RUN-003/`. Ablation: `scripts/ablation_run003.py` |
 | RUN-004 | 2026-11-27 20:45 | v3.4 (M-02 + M-03), code SHA-256 `141a37d1038a51cc…` | NVDA | same 24 days, one isolated print repaired (D-017) | Zero mean (D-014), overnight gap in the opening layer (D-015), expanding-window layer (D-016). Tables in `results/RUN-004/`. F-012, F-013 |
+| RUN-005 | 2026-11-28 01:09 | v3.5 (G-07 + M-04 base), code SHA-256 `81529f0a1c1c797d…` (code cells + `src/data_quality.py`) | NVDA | same 24 days as RUN-004 (`FECHA_FIN = 2026-11-25`, loaded before the 10-28/29 back-fill, D-026) | Data-quality check (D-022), Parkinson EGARCH-X 1-step (D-023), blocking gate (D-024). Production tables identical to RUN-004 (D-025). Tables in `results/RUN-005/`. F-014, F-015, F-016 |
 
 ## RUN-001 — single-day visual backtest, 2026-11-25 open
 
@@ -744,3 +745,152 @@ minute of high and low (bridge bias, R-06).
 6. **t vs FHS.** t has the better-calibrated opening (5.15 % against 6.21 %). FHS has the most
    uniform PITs everywhere else, but partly because its residual pool carries the drift (F-012).
    The main model stays t.
+
+## RUN-005 — data-quality check (G-07), M-04 base (Parkinson range), blocking gate
+
+| Item | Setting |
+|------|---------|
+| Data | Same as RUN-004 (`FECHA_FIN = 2026-11-25`, D-025): NVDA, 2026-10-21 → 2026-11-25, 24 sessions × 390 bars, one isolated print repaired |
+| Production variants | `t`, `FHS`, `Normal`, `t-sinGap`, `t-rolling`, unchanged from RUN-004. New column: the 1-step log score `ls` |
+| M-04 variants | `t-PK` (EGARCH-X with `δ · ln(P_{t−1}/σ²_{t−1})`, own MLE, α ≥ \|γ\|, δ ≥ 0) and `t-E0` (same engine, δ = 0). 1-step only (D-023) |
+| Decision rule (fixed before the run) | DM on the daily mean 1-step log score, `t-PK` − `t`, all minutes, two-sided 5 %, plus Kupiec p > 0.05 for `t-PK` in "all" and "opening" (D-023) |
+| Gate | Blocking (D-024). GATE-t, GATE-FHS, DIAG-sinGap as in RUN-004, plus GATE-PK, NULL-PK, POWER-PK, DIAG-PK |
+| Unit tests | `python -m pytest tests -q` → 30 passed (bridge, simulator, opening layer, data quality, M-04, reduced gate) |
+
+### F-014 — First data-quality check (G-07): the gaps are ingestion problems, not market closures
+
+The CLI (`scripts/check_data_quality.py`) checked all 11 tickers in `stock_bars_1m` from
+2026-10-21 to 2026-11-27, the last completed session at run time (27 NYSE sessions, including the
+13:00 early close of 2026-11-27).
+
+| Ticker | Sessions with bars | Missing minutes | Zero-range bars with volume | Isolated prints | Status |
+|--------|--------------------|-----------------|-----------------------------|-----------------|--------|
+| NVDA | **25 / 27** | 780 (2026-10-28, 10-29: whole sessions) | 10 | 1 (2026-11-10 13:00, the D-017 bar) | 0 ERROR (the two sessions are listed as known) |
+| SPY | 27 / 27 | **14** (2026-11-27 12:46–12:59) | 2 | 0 | **1 ERROR** |
+| ORCL | 27 / 27 | **14** (2026-11-27 12:46–12:59) | 16 | 0 | **1 ERROR** |
+| AMD, AMZN, AVGO, GOOGL, META, MSFT, PLTR, QQQ | 27 / 27 each | 0 | 2–9 each | 0 | OK / WARN |
+
+No ticker has duplicated timestamps, OHLC inconsistencies, missing or non-positive prices, or
+bars on a non-session day. Per-day tables: `logs/data_quality_<TICKER>.csv` (not versioned).
+
+1. **The two missing NVDA sessions are an ingestion problem specific to NVDA.** The other 10
+   tickers have 2026-10-28 and 10-29, and Yahoo has them for NVDA (D-017). They stay in the
+   known-missing list (WARN) until they are back-filled; a back-fill will change the walk-forward
+   (the 10-27 → 10-30 overnight, L-008).
+2. **The early-close day was ingested incompletely for SPY and ORCL.** Both stop at 12:45 on
+   2026-11-27; NVDA has all 210 bars. This is exactly the failure G-07 was built to catch: a run
+   that used 2026-11-27 for those tickers would have treated a truncated session as complete.
+3. **The database is filled during the session.** A query on 2026-11-27 already returned that
+   day's NVDA 09:30 bar while the session was open. Hence the CLI and `FECHA_FIN = None` only use
+   sessions whose close has passed (L-011).
+4. **Zero-range bars with volume are a vendor-wide pattern** (2–16 per ticker over 27 sessions).
+   NVDA's 10 (e.g. 2026-11-23 10:22, 3.4 M shares, high = low) are intraday bars, not the 09:30
+   auction. The Parkinson variant treats them as "no information" (D-023, L-010).
+
+In the notebook (NVDA up to 2026-11-25) the check returns 24 sessions with bars, 0 ERROR and 12
+days with a WARN (13 warnings: the two known sessions, 10 zero-range bars and the one isolated
+print)
+(`results/RUN-005/calidad_datos.csv`, `calidad_incidencias.csv`).
+
+### F-015 — M-04 base: the Parkinson range improves the 1-step density forecast (D-023 rule passes)
+
+**Gate first.** The synthetic gate passed 17/17 checks (`gate_sintetico.csv`):
+- GATE-PK: uniform 1-step PITs (KS p = 0.69 all, 0.28 opening) and median δ̂ = 0.169, against
+  0.13 in the DGP.
+- NULL-PK: uniform PITs, with |t_δ| > 1.96 in 1 of 22 windows.
+- POWER-PK: the DM rule detects the DGP's δ (p = 3·10⁻⁵).
+- DIAG-PK: the production model on the δ DGP **passes** the PIT tests (KS p = 0.36). PIT
+  uniformity therefore cannot tell whether the range is missing; the log score can.
+
+**a) Diagnostic** (out-of-sample z of the production `t`, n = 8,526, errors clustered by day)
+
+| Regressor | Coefficient | t |
+|-----------|-------------|---|
+| `x_{t−1} = ln(P_{t−1} / (σ_{t−1} f_{t−1})²)` | **+0.119** | 7.7 |
+| `\|z_{t−1}\|` | **−0.108** | −8.5 |
+
+A bar whose range was larger than the model expected is followed by larger |z|. Given the range,
+a large close-to-close shock is followed by *smaller* |z|. Of the two signals, the production
+EGARCH responds to the one that predicts in the wrong direction.
+
+**b) Decision rule of D-023** (fixed before the run; DM on the daily mean 1-step log score,
+22 days, `m04_dm.csv`)
+
+| Comparison | Segment | Mean (log-points/min) | DM | p | Days in favour |
+|------------|---------|-----------------------|----|---|----------------|
+| **`t-PK` − `t`** | **all (primary)** | **+0.0059** | **2.47** | **0.022** | 16 / 22 |
+| `t-PK` − `t` | opening (m ≤ 30) | +0.0275 | 1.40 | 0.18 | 17 / 22 |
+| `t-PK` − `t` | rest (m > 30) | +0.0041 | 2.34 | 0.029 | 15 / 22 |
+| `t-PK` − `t-E0` | all | +0.0063 | 2.74 | 0.012 | 17 / 22 |
+| `t-E0` − `t` | all | −0.0004 | −1.01 | 0.32 | 6 / 22 |
+
+Guard: the `t-PK` 1-step Kupiec p is 0.134 (all) and 0.858 (opening), both above 0.05. **The
+rule passes.** The `t-E0` row shows that the gain comes from the range, not from the change of
+engine (no GARCH fallback, α ≥ |γ|). On its own, the new engine changes nothing.
+
+**c) Calibration is unchanged: the gain is information, not coverage** (`m04_1step.csv`)
+
+| Variant | All: hit / Kupiec p / KS D | Opening: hit / Kupiec p / KS D / KS p | Mean log score (all / opening) |
+|---------|----------------------------|---------------------------------------|--------------------------------|
+| `t` (production) | 4.62 % / 0.099 / 0.023 | 5.15 % / 0.86 / 0.045 / 0.13 | 0.708 / −0.203 |
+| `t-PK` | 4.65 % / 0.134 / 0.023 | 4.85 % / 0.86 / 0.039 / 0.25 | 0.714 / −0.176 |
+| `t-E0` | 4.52 % / 0.039 / 0.023 | 5.91 % / 0.30 / 0.051 / 0.07 | 0.708 / −0.203 |
+
+The KS rejection over all minutes is the drift of F-012, and it is the same for the three
+variants. `t-PK` gives sharper densities where the range says the variance moved, with the same
+coverage.
+
+**d) Parameters** (`m04_parametros.csv`, 22 training windows)
+
+| Parameter | Median | Range / count |
+|-----------|--------|---------------|
+| δ | 0.130 | 0.064–0.316; robust t > 1.96 in 16/22 |
+| In-sample LR against δ = 0 | 13.2 | > 3.84 in **22/22** |
+| β | 0.983 | 0.947–0.997 |
+| α | 0.011 | **the constraint α = \|γ\| binds in 19/22 windows** |
+| ν | 10.5 | 5.6–15.7 (production `t`: 8.98) |
+
+Given the range, the likelihood wants α < 0 in most windows. That is the same sign as the
+diagnostic's `|z_{t−1}|` coefficient. The constraint keeps the filter stable (D-023), so α and γ
+sit on the boundary and their standard errors are not valid. ν rises from about 9 to 10.5: part of
+what looked like fat tails was variance change that the range already shows.
+
+**e) Robustness** (post-hoc, not part of the rule). Files: `scripts/m04_sensibilidad_run005.py`,
+`m04_sensibilidad.csv`, `m04_ls_por_dia.csv`.
+- The script reproduces the D-023 statistic exactly (DM 2.473, p 0.0220).
+- Leaving out any single day keeps p < 0.05 (22/22). The worst case, without 2026-11-05, gives
+  p = 0.047.
+- Without the two largest days (11-16, 11-17): mean +0.0036, p = 0.044.
+- Sign test, 16 of 22 days in favour: p = 0.052.
+
+**f) Cost.** 1-step walk-forward over 22 days: `t-PK` 30 s, `t-E0` 9 s, production `t` about
+5 s (its 1-step part). The full notebook takes about 1.5 hours, almost all of it in the
+10,000-path simulations, so the range adds a negligible amount of time.
+
+Figure: `m04_parkinson.png` (daily log-score difference, δ per window, 1-step PIT histograms).
+
+**Conclusions**
+
+1. **The previous bar's high/low carries variance information that the close-to-close EGARCH
+   misses.** Using it improves the 1-step density forecast out of sample (DM p = 0.022, robust to
+   dropping any day). The pre-registered rule passes.
+2. **The improvement is in sharpness, not calibration.** Coverage and PIT shape are the same as
+   production. The opening KS p improves slightly (0.13 → 0.25), but not significantly.
+3. **The model wants the range to replace the close-to-close shock** (α on its lower bound in
+   19/22 windows, negative `|z_{t−1}|` coefficient). A Realized EGARCH, where the range has its
+   own measurement equation, is the natural form. It is also what the multi-step forecast needs.
+4. **Production does not change.** `t-PK` has no cumulative or high/low forecast (D-023, L-010).
+   With 22 days the result is exploratory; the same rule is re-run unchanged at 60+ days.
+
+### F-016 — The missing NVDA sessions were back-filled and match Yahoo bar for bar
+
+After RUN-005 had loaded its data, the user inserted the NVDA sessions of 2026-10-28 and 10-29
+and completed 2026-11-27. G-07 was re-run on 2026-11-28
+(`scripts/check_data_quality.py --tickers NVDA`):
+- **27/27 sessions and 10,350 of 10,350 expected bars** (390 per session, 210 on the 2026-11-27
+  early close), with 0 ERROR.
+- The 780 inserted bars equal the Yahoo 1-minute files of `Path-Integral Quench Shock/` on every
+  minute (max |Δ| over O/H/L/C < 5·10⁻⁹, identical volume).
+
+L-008 is resolved for NVDA; the SPY and ORCL gaps of F-014 remain. RUN-004 and RUN-005 used the
+database before the back-fill (D-026).

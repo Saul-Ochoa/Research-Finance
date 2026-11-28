@@ -15,6 +15,7 @@ __pycache__/
 # --- Scratch runs ---
 notebooks/_dry*.ipynb
 results/DRY/
+logs/
 
 # --- Raw / heavy data: never versioned (the bars live in PostgreSQL) ---
 data/

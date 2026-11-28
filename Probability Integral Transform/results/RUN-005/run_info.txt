@@ -1,0 +1,19 @@
+v3.5 (G-07 + M-04 base)
+RUN-005
+code_sha256=81529f0a1c1c797d9b4cf30da18f0b2ba9a195376dd6049544446f5928c14b69
+data=2026-10-21 09:30 → 2026-11-25 15:59 days=24
+variantes={'t': {'spec': {'mean': 'Zero', 'dist': 't', 'innov': 't'}, 'u_metodo': 'resid', 'u_ventana': 'expanding', 'x_open': 'gap', 'A_max': 10.0, 'C_max': 10.0, 'min_dias_x': 5}, 'FHS': {'spec': {'mean': 'Zero', 'dist': 'normal', 'innov': 'fhs'}, 'u_metodo': 'resid', 'u_ventana': 'expanding', 'x_open': 'gap', 'A_max': 10.0, 'C_max': 10.0, 'min_dias_x': 5}, 'Normal': {'spec': {'mean': 'Zero', 'dist': 'normal', 'innov': 'normal'}, 'u_metodo': 'resid', 'u_ventana': 'expanding', 'x_open': 'gap', 'A_max': 10.0, 'C_max': 10.0, 'min_dias_x': 5}, 't-sinGap': {'spec': {'mean': 'Zero', 'dist': 't', 'innov': 't'}, 'u_metodo': 'resid', 'u_ventana': 'expanding', 'x_open': None, 'A_max': 10.0, 'C_max': 10.0, 'min_dias_x': 5}, 't-rolling': {'spec': {'mean': 'Zero', 'dist': 't', 'innov': 't'}, 'u_metodo': 'resid', 'u_ventana': 'rolling', 'x_open': None, 'A_max': 3.0}}
+variantes_1step={'t-PK': {'spec': {'mean': 'Zero', 'dist': 't', 'innov': 't'}, 'motor': 'propio', 'vol_x': 'parkinson', 'u_metodo': 'resid', 'u_ventana': 'expanding', 'x_open': 'gap', 'A_max': 10.0, 'C_max': 10.0, 'min_dias_x': 5}, 't-E0': {'spec': {'mean': 'Zero', 'dist': 't', 'innov': 't'}, 'motor': 'propio', 'vol_x': None, 'u_metodo': 'resid', 'u_ventana': 'expanding', 'x_open': 'gap', 'A_max': 10.0, 'C_max': 10.0, 'min_dias_x': 5}}
+fecha_fin=2026-11-25 dq_errores=0 dq_warn=13
+m04_regla_D023=pasa
+ticks_reparados=1
+G-07: sin errores de calidad de datos: True
+Limpieza idempotente (no quedan prints aislados > 5 %): True
+Capa de apertura: tamaños, default y sin warnings: True
+wf_df_a ≥ 2,000 obs (cada variante): True
+wf_df_b ≥ 8,000 obs (cada variante): True
+Kupiec/Christoffersen p finitos: True
+Synthetic gate t y FHS (capa v3.4): KS p > 0.05: True
+Synthetic gate M-04 (GATE-PK, NULL-PK, POWER-PK): True
+M-04: t-PK y t-E0 con 22/22 días OK: True
+Producción reproduce RUN-004 (D-025): True

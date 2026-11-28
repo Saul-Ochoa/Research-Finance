@@ -3,11 +3,14 @@
 Proposed changes to `modelo1.ipynb`, in priority order. IDs `R-xx` refer to
 [`model_review.md`](model_review.md).
 
-**Status (2026-11-27, v3.4 / RUN-004).** Done: Phase 0 (I-01…I-05), E-01, E-05a, E-07 (Holm), the
-rolling origins, G-03 (partial: `tests/`), G-04, M-02 (t and FHS, D-011), M-03 (overnight gap only,
-D-015) and an expanding-window parametric opening layer (a step toward M-01, D-016). Everything else
-below is still *(planned)*. Results: [`results.md`](results.md) F-005…F-013. Current priorities:
-see [Priorities after v3.4](#priorities-after-v34-set-2026-11-27).
+**Status (2026-11-27, v3.5 / RUN-005).** Done: Phase 0 (I-01…I-05), E-01, E-05a, E-07 (Holm), the
+rolling origins, G-03 (partial: `tests/`), G-04 (blocking since v3.5, D-024), M-02 (t and FHS,
+D-011), M-03 (overnight gap only, D-015), an expanding-window parametric opening layer (a step
+toward M-01, D-016), **G-07** (D-022), the log score with Diebold-Mariano (part of E-04 and E-06)
+and the **M-04 base** (diagnostic and 1-step EGARCH-X with the Parkinson range, D-023). G-01 has
+started with `src/data_quality.py`. Everything else below is still *(planned)*. Results:
+[`results.md`](results.md) F-005…F-015. Current priorities: see
+[Priorities after v3.4](#priorities-after-v34-set-2026-11-27).
 
 The order matters. Phase 0 makes the backtest produce valid numbers. Without it, no later model
 change can be evaluated.
@@ -116,7 +119,7 @@ training windows (5, 10, 20 days), because 2–3 days of 1-minute data is a shor
 | G-04 | Synthetic-data check: simulate from a known seasonal GARCH, run the full pipeline, and verify that the PITs are uniform. This proves the evaluation code works before real data are used |
 | G-05 | Seeds with `np.random.default_rng(...).spawn()`. Remove the global warning suppression |
 | G-06 | `requirements.txt` with pinned `arch`, `pandas`, `scipy`, `statsmodels`, `sqlalchemy`, `psycopg2`, `python-dotenv` |
-| G-07 | **Automatic data-quality check** at load time, before any fit. For every NYSE business day in the requested range: alert if the day is missing or has fewer bars than expected (390, or 210 on early-close days such as 2026-11-27 and 2026-12-24). Also flag duplicated timestamps, OHLC inconsistencies (`low ≤ open, close ≤ high`), zero-range bars at 09:30 and the isolated prints repaired by D-017. Output: a per-day table saved with each run and a hard stop (or an explicit override) when a session is missing. Motivated by the missing 2026-10-28 / 10-29 sessions (L-008), an ingestion problem on the data server *(planned)* |
+| G-07 | **Automatic data-quality check** at load time, before any fit. For every NYSE business day in the requested range: alert if the day is missing or has fewer bars than expected (390, or 210 on early-close days such as 2026-11-27 and 2026-12-24). Also flag duplicated timestamps, OHLC inconsistencies (`low ≤ open, close ≤ high`), zero-range bars at 09:30 and the isolated prints repaired by D-017. Output: a per-day table saved with each run and a hard stop (or an explicit override) when a session is missing. Motivated by the missing 2026-10-28 / 10-29 sessions (L-008), an ingestion problem on the data server. **Done in v3.5** (D-022): `src/data_quality.py`, CLI `scripts/check_data_quality.py`, notebook section 2. First run: F-014 |
 
 ## Priorities after v3.4 (set 2026-11-27)
 
@@ -150,6 +153,16 @@ cheapest to most costly:
 Caveats: bid-ask bounce inflates 1-minute ranges (M-06), and zero-range bars occur (the
 2026-11-12 09:30 bar), so the log needs a floor.
 
+*Status (v3.5, D-023).* Steps 1 and 2 are built for 1-step forecasts: the diagnostic
+(`diagnostico_parkinson`) and an EGARCH-X with `δ · ln(P_{t−1}/σ²_{t−1})`, own likelihood and
+filter, constraints α ≥ |γ| and δ ≥ 0 (both found necessary by the synthetic gate). Zero-range
+bars get `x = 0` rather than a floor. The evaluation rule was fixed before the run (DM on the
+daily 1-step log score against production). **Result (F-015): the rule passes** (DM p = 0.022
+on 22 days, robust to dropping any day; calibration unchanged; α on its lower bound in 19/22
+windows). Next (D-027): step 3, a Realized EGARCH with a measurement equation for the range, which
+gives the multi-step forecast. Until then `t-PK` cannot replace production. The same 1-step rule
+is re-run at 60+ days.
+
 **3. Full-day seasonality (M-01) vs the 2-parameter opening layer.** Today f = 1 after 10:00, so
 the afternoon and closing rise is left to the EGARCH. Options:
 - 390 free factors: with 22–60 days, each minute's factor comes from 22–60 observations.
@@ -181,5 +194,8 @@ rejection (now attributed to the drift, F-012) remains.
 - Engle, R. & Sokalska, M. (2012). Forecasting intraday volatility in the US equity market. *J. Financial Econometrics*.
 - Gneiting, T. & Raftery, A. (2007). Strictly proper scoring rules, prediction, and estimation. *JASA*.
 - Hansen, P., Huang, Z. & Shek, H. (2012). Realized GARCH. *J. Applied Econometrics*.
+- Hansen, P. & Huang, Z. (2016). Exponential GARCH modeling with realized measures of volatility. *JBES*.
+- Harvey, D., Leybourne, S. & Newbold, P. (1997). Testing the equality of prediction mean squared errors. *Int. J. Forecasting*.
+- Parkinson, M. (1980). The extreme value method for estimating the variance of the rate of return. *J. Business*.
 - Kupiec, P. (1995). Techniques for verifying the accuracy of risk measurement models. *J. Derivatives*.
 - Rossi, B. & Sekhposyan, T. (2019). Alternative tests for correct specification of conditional predictive densities. *J. Econometrics*.

@@ -1,0 +1,18 @@
+corrida,chequeo,valor,criterio,pasa
+GATE-t,KS 1-step (todas),0.6292942635338403,> 0.05,True
+GATE-t,KS 1-step (apertura),0.06639872149738912,> 0.05,True
+GATE-t,"KS close, min Holm",1.0,> 0.05,True
+GATE-t,"KS high, min Holm",1.0,> 0.05,True
+GATE-t,"KS low, min Holm",1.0,> 0.05,True
+GATE-FHS,KS 1-step (todas),0.42511119049255974,> 0.05,True
+GATE-FHS,KS 1-step (apertura),0.11653229786525054,> 0.05,True
+GATE-FHS,"KS close, min Holm",1.0,> 0.05,True
+GATE-FHS,"KS high, min Holm",1.0,> 0.05,True
+GATE-FHS,"KS low, min Holm",1.0,> 0.05,True
+GATE-PK,KS 1-step (todas),0.6852806744630902,> 0.05,True
+GATE-PK,KS 1-step (apertura),0.28446646193377134,> 0.05,True
+GATE-PK,δ mediana / δ del DGP,1.3012239614749248,0.5–1.5,True
+NULL-PK,KS 1-step (todas),0.7256810320909606,> 0.05,True
+NULL-PK,KS 1-step (apertura),0.11332538233676948,> 0.05,True
+NULL-PK,fracción de ventanas con |t_δ| > 1.96,0.045454545454545456,≤ 0.20,True
+POWER-PK,DM t-PK − t: p (media > 0),3.372608539173173e-05,< 0.05,True

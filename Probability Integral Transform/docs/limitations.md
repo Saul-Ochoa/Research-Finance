@@ -38,3 +38,19 @@ and the opening-layer coefficient C is driven by the few days with very large ga
 pool takes C from 0.77 to 4.58 (and A to 0), and adding 11-23 takes it from 3.27 back to 1.34
 (F-013 e). Across days, |gap| and the size of the 09:31 move have a Spearman correlation of
 0.29 (p = 0.20, 21 days), so the sample cannot confirm that the gap predicts the opening.
+
+**L-010 — The Parkinson variant (M-04) is 1-step only and uses vendor ranges.** `t-PK` has no
+cumulative or high/low forecast, because simulating future ranges needs a measurement equation
+that does not exist yet (D-023). Its δ is estimated on vendor 1-minute ranges, which include
+bid-ask bounce and 10 zero-range NVDA bars with volume (F-014), so δ measures "the vendor's range
+adds information", not a clean efficient-price effect. Its constraints (α ≥ |γ|, δ ≥ 0) were set
+on synthetic data and bind in some real windows, where the robust standard errors are not valid.
+
+**L-011 — The data feed is filled during the day and has small defects in every ticker.** On
+2026-11-27 the database held part of that session before the close, and after the close SPY and
+ORCL still missed their last 14 minutes (12:46–12:59, F-014). Zero-range bars with volume appear
+in all 11 tickers. Any run that does not cap the end date at the last *completed* session (G-07)
+can mix complete and partial days.
+
+**L-008 follow-up (2026-11-28).** Resolved for NVDA: the two sessions were back-filled and match
+Yahoo bar for bar (F-016, D-026). RUN-001…RUN-005 were computed without them.

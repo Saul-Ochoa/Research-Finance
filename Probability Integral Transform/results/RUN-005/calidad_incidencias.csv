@@ -1,0 +1,14 @@
+fecha,severidad,codigo,n,detalle
+2026-10-28,WARN,SESION_AUSENTE_CONOCIDA,390,no bars (known-missing session)
+2026-10-29,WARN,SESION_AUSENTE_CONOCIDA,390,no bars (known-missing session)
+2026-11-02,WARN,RANGO_CERO,1,high == low with volume > 0 at 14:08
+2026-11-04,WARN,RANGO_CERO,1,high == low with volume > 0 at 10:57
+2026-11-05,WARN,RANGO_CERO,1,high == low with volume > 0 at 10:40
+2026-11-10,WARN,RANGO_CERO,1,high == low with volume > 0 at 14:13
+2026-11-10,WARN,PRINT_AISLADO,1,at 13:00
+2026-11-12,WARN,RANGO_CERO,1,high == low with volume > 0 at 12:50
+2026-11-13,WARN,RANGO_CERO,1,high == low with volume > 0 at 10:19
+2026-11-18,WARN,RANGO_CERO,1,high == low with volume > 0 at 15:23
+2026-11-19,WARN,RANGO_CERO,1,high == low with volume > 0 at 12:29
+2026-11-20,WARN,RANGO_CERO,1,high == low with volume > 0 at 14:24
+2026-11-23,WARN,RANGO_CERO,1,high == low with volume > 0 at 10:22
