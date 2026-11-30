@@ -236,11 +236,53 @@ def resumir(lib, workdir, pow_dir, out):
     print("\n", pd.Series({**{f'reproduce RUN-006: {k}': v for k, v in repro.items()}, **extra}).to_string())
 
 
+def posthoc(lib, workdir, out):
+    """Post-hoc diagnostics of the size study (not pre-registered; added after reading it, 2026-11-30):
+    the 1-step DM on the production DGP, the opening KS of all three variants, and where in the day the
+    multi-step t-REG − t-R0 gain sits."""
+    dm = lib["diebold_mariano"]
+    w, out = Path(workdir), Path(out)
+    ks, uno, tramos = [], [], []
+    for seed in sorted({int(p.stem.split("_")[1]) for p in w.glob("size_*_t.pkl")}):
+        R = {v: pd.read_pickle(w / f"size_{seed}_{v}.pkl") for v in ("t", "t-REG", "t-R0")}
+        for v, r_ in R.items():
+            rb = lib["resumen_1step"](r_["b"], "u", 0.95, 0.20, 30)
+            ks.append({"semilla": seed, "variante": v, "ks_p_todas": rb.loc[0, "ks_p"], "ks_p_apertura": rb.loc[1, "ks_p"],
+                       "hit_apertura": rb.loc[1, "hit_rate"], "kupiec_p_todas": rb.loc[0, "kupiec_p"]})
+        for v1, v2 in (("t-REG", "t-R0"), ("t-REG", "t"), ("t-R0", "t")):
+            b = R[v1]["b"][["ts", "dia", "m", "ls"]].merge(R[v2]["b"][["ts", "ls"]], on="ts", suffixes=("_1", "_2"))
+            for seg, mask in (("todas", b["m"] >= 0), ("apertura (m ≤ 30)", b["m"] <= 30), ("resto (m > 30)", b["m"] > 30)):
+                d = (b["ls_1"] - b["ls_2"])[mask].groupby(b["dia"][mask]).mean()
+                for n in (25, 60):
+                    r = dm(d.iloc[:n])
+                    uno.append({"semilla": seed, "comparación": f"{v1} − {v2}", "segmento": seg, "dias_test": n,
+                                "media": r["media"], "p": r["p"], "falso_positivo": bool(r["media"] > 0 and r["p"] < 0.05)})
+        m = R["t-REG"]["a"][["dia", "o", "h", "ls_cum"]].merge(R["t-R0"]["a"][["dia", "o", "h", "ls_cum"]],
+                                                              on=["dia", "o", "h"], suffixes=("_r", "_0"))
+        m["tramo"] = pd.cut(m["o"], [-1, 0, 89, 179, 269, 359],
+                            labels=["09:30", "10:00–11:15", "11:30–12:45", "13:00–14:15", "14:30–15:15"])
+        g = (m["ls_cum_r"] - m["ls_cum_0"]).groupby(m["tramo"], observed=True).mean()
+        tramos.append(g.rename(seed))
+    ks, uno = pd.DataFrame(ks), pd.DataFrame(uno)
+    uno_res = uno.groupby(["comparación", "segmento", "dias_test"]).agg(
+        falsos_positivos=("falso_positivo", "sum"), media=("media", "mean"), p_mediana=("p", "median")).reset_index()
+    tr = pd.DataFrame(tramos)
+    tr.loc["media"] = tr.mean()
+    ks.to_csv(out / "d034_posthoc_ks.csv", index=False)
+    uno.to_csv(out / "d034_posthoc_1step_por_semilla.csv", index=False)
+    uno_res.to_csv(out / "d034_posthoc_1step.csv", index=False)
+    tr.to_csv(out / "d034_posthoc_tramos.csv")
+    print(ks.pivot(index="semilla", columns="variante", values="ks_p_apertura").round(4).to_string())
+    print(uno_res.round(5).to_string(index=False))
+    print(tr.round(4).to_string())
+
+
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--jobs", nargs="*", default=[])
     ap.add_argument("--workdir", required=True)
     ap.add_argument("--resumir", action="store_true")
+    ap.add_argument("--posthoc", action="store_true", help="post-hoc diagnostics of the size study")
     ap.add_argument("--pow-dir", default=None)
     ap.add_argument("--out", default=str(ROOT / "results" / "RUN-006"))
     a = ap.parse_args()
@@ -250,4 +292,6 @@ if __name__ == "__main__":
         print(j, "listo", flush=True)
     if a.resumir:
         resumir(lib, a.workdir, a.pow_dir or a.workdir, a.out)
+    if a.posthoc:
+        posthoc(lib, a.workdir, a.out)
     sys.exit(0)

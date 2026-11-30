@@ -1,0 +1,20 @@
+,0
+reproduce RUN-006: t,True
+reproduce RUN-006: t-REG,True
+reproduce RUN-006: t-sinGap,True
+reproduce RUN-006: DM D-028 intradía (RUN-006),True
+t-R0 κ = 0 (ventanas),25
+ventanas,25
+t-R0 α = |γ| (ventanas),0
+t-R0 optimizador OK,25
+t-R0 β mediana,0.986272682713717
+t-R0 ν mediana,8.659661498849394
+t-R0 1-step hit (todas),0.04494499738082766
+t-R0 1-step Kupiec p,0.021232510030625158
+t-R0 apertura hit,0.06266666666666666
+t-R0 apertura Kupiec p,0.12503732901575546
+"t: GARCH(1,1) (ventanas)",11
+1-step DM t-R0 − t: media,-0.0005507105880060586
+1-step DM t-R0 − t: p,0.34228264724238855
+1-step DM t-REG − t-R0: media,0.011709284345676385
+1-step DM t-REG − t-R0: p,3.3417380175245145e-07

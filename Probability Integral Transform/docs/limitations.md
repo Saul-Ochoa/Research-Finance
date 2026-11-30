@@ -84,3 +84,33 @@ does not check overnight gaps. Single days dominate some statistics: 11-12 alone
 multi-step difference from positive to negative (F-018 g), and the largest gaps drive the
 opening-layer C (F-017 d). Bar volumes are also irregular (a few bars per day with 50 M–2 B
 shares), which matters only for the zero-range check of G-07.
+
+**L-015 follow-up (2026-11-30).** G-07 now flags overnight gaps above 15 % (D-032). The NVDA gap of
+2026-11-23 is flagged, and it is part of a gap-up in all 11 tickers after a two-day market-wide
+fall (F-019), so it is not an NVDA-specific ingestion error. It stays in the sample unless the
+check of the source shows otherwise. If 2026-11-20 or 11-23 is corrected in the database,
+`REPRO_HASTA` moves to that date and the later test days no longer reproduce RUN-006.
+
+**L-016 — The extreme-volume check is a heuristic, and the 09:30 volume is not checked.** The
+factor 50 separates NVDA's cumulative-volume bars from normal bars (normal bars stay below about
+20 × the session median). In a quiet ticker or on a day with genuine block trades it can flag real
+volume. Early in the day, when the cumulative volume is still small, it can miss a cumulative
+print. The 09:30 bar is exempt because the opening auction is legitimately large, but from
+2026-11-09 on NVDA's 09:30 volumes (18–124 M shares) may carry the same error. The model does not
+use volume; any future use of volume (for example as an opening covariate) needs a clean source
+first.
+
+**L-013 follow-up (2026-11-30).** The D-034 controls answer it: the engine is not the cause
+(`t-R0` − `t`, 0/8 false positives). The size problem comes from the measurement equation, and it
+is spread over the whole day, so the opening-mismatch explanation given here and in D-030 is wrong
+(F-018 addendum).
+
+**L-017 — At 60 days the blocking gate will probably reject the opening for every variant.** The
+synthetic generator applies its opening seasonality as r × s(m), outside its variance recursion.
+The pipeline's simulator feeds f·e into the recursion (D-013), and the filter sees the scaled
+shocks. With 25 test days the opening KS could not see the mismatch (GATE-t p = 0.26). On 60-day
+samples it rejects at 5 % in 5 of 8 seeds for `t`, `t-R0` and `t-REG` alike (F-018 addendum b).
+Unchanged, the binding run would probably stop at the gate because of how the test data are
+generated, not because of a pipeline error. Any fix changes the gate, so it has to be decided and
+pre-registered before that run (D-024, D-030). Two options: align the generator's opening with
+D-013, or make the gate's opening KS informative.

@@ -1127,3 +1127,165 @@ horizon, κ̂ ± 1.96 se per window).
    A pass at 60 days would then not by itself show that the range information carries to the
    multi-step forecast. A multi-seed size study is needed first (L-013, roadmap).
 4. **Production stays `t`.** `t-REG` stays in the pipeline unchanged until the binding run.
+
+### F-018 addendum (2026-11-30) — D-034 controls: `t-REG` also wins where the DGP has no range channel; the engine is not the cause
+
+The checks of D-034 were fixed and committed before they were run (`d1960b5`). Script:
+`scripts/d034_controles.py`. Outputs: `results/RUN-006/d034_*.csv`. Every job finished; the 21 runs
+took 42 minutes on 7 cores.
+
+**a) Reproduction.** Run by the script on the RUN-006 sample, `t`, `t-REG` and `t-sinGap`
+reproduce RUN-006's per-day fits exactly, and so does the D-028 statistic (intraday p = 0.3737).
+The new `sin_rango` option leaves `t-REG` unchanged.
+
+**b) Gate of `t-R0`** (seed 601, `d034_gate_r0.csv`). As written in D-034 it passes: 1-step KS
+p = 0.36 (all minutes) and cumulative-close KS min Holm p = 1.0. The opening 1-step KS, which the
+notebook gate checks separately but D-034 did not name, gives **p = 0.0026**. This is not specific
+to `t-R0`. On the same 60-day synthetic samples the opening KS rejects at 5 % in 5 of 8 seeds for
+each of `t`, `t-R0` and `t-REG`, and for production `t` on seed 601 it is also 0.0026 (median p:
+0.013 / 0.020 / 0.033). The opening hit rates are about 4 % (over-coverage).
+
+With 1,800 opening observations, against 750 in the notebook's 25-day gate, the KS test now
+detects a mismatch that D-030 had already noted. The generator applies its opening seasonality
+outside the variance recursion, while the pipeline puts it inside (D-013). See L-017: at 60 days
+this will likely stop the notebook's blocking gate.
+
+**c) Size on the production DGP — the pre-registered reading** (`d034_tamano.csv`; intraday D-028
+DM; false positive = mean > 0 and p < 0.05; oversized = ≥ 2 of 8)
+
+| Comparison | False positives, 25 days | False positives, 60 days | Mean | Median p (60 days) |
+|------------|--------------------------|--------------------------|------|--------------------|
+| `t-REG` − `t` | 2 / 8 | **5 / 8** | +0.008 | 0.026 |
+| `t-R0` − `t` (engine) | 0 / 8 | 0 / 8 | ≈ 0 | 0.60 |
+| `t-REG` − `t-R0` (range given the engine) | 3 / 8 | **6 / 8** | +0.008 | 0.025 |
+
+By the reading fixed in D-034: `t-REG` − `t` is oversized; the cause is not the engine (`t-R0` −
+`t` never rejects, although `t` falls back to GARCH(1,1) in 11–21 of 60 windows per seed,
+`d034_tamano_motor.csv`); it is the measurement equation (`t-REG` − `t-R0` is oversized). **A
+D-028 pass at 60 days therefore cannot be credited to a range channel in the variance:** the
+attribution clause of D-034 cannot be met.
+
+**d) Power on the Realized EGARCH DGP** (`d034_potencia_r0.csv`, seeds 501–508)
+
+| Comparison | Power, 25 days | Power, 60 days |
+|------------|----------------|----------------|
+| `t-REG` − `t` | 4 / 8 | 7 / 8 |
+| `t-REG` − `t-R0` | 5 / 8 | 7 / 8 |
+| `t-R0` − `t` | 2 / 8 | 1 / 8 |
+
+On its own DGP the test detects the range about as often (7/8 at 60 days) as it "detects" it on
+the production DGP (6/8). It does not separate the two DGPs.
+
+**e) Post-hoc diagnostics** (not pre-registered; added after reading (c); `d034_posthoc_*.csv`)
+- **At 1 step the effect is stronger.** On the production DGP, `t-REG` − `t-R0` is positive and
+  significant in **8 / 8** seeds at both 25 and 60 days (mean +0.0044 per minute at 60 days).
+  `t-R0` − `t` is not (1 / 8 at 60 days, mean +0.0005).
+- **The gain is spread over the day, not at the opening.** The mean multi-step `t-REG` − `t-R0`
+  by origin block is: 09:30 +0.006; 10:00–11:15 +0.005; 11:30–12:45 +0.011; 13:00–14:15 +0.007;
+  14:30–15:15 +0.009. This refutes the opening-mismatch explanation of D-030 and L-013.
+- **Hypothesis (not tested).** Each window estimates the parameters from 2 days, so the filtered
+  σ_t drifts from the DGP's σ_t. The bar range comes from the DGP's own diffusion and measures the
+  current σ_t independently of the return, so it corrects that drift. In a DGP whose bars come
+  from a diffusion, the range carries information about the current σ_t even when the variance
+  recursion has no range term. The "false positives" would then be genuine out-of-sample forecast
+  gains on the production DGP, not look-ahead or over-fitting: the measurement equation uses only
+  past bars, and every score is out of sample. A test of the hypothesis: compare against `t` with
+  the DGP's true parameters (an oracle). If the gain disappears, the range only corrects
+  estimation error.
+
+**f) Real data, 25 days** (`d034_real.csv`, `d034_real_extra.csv`; provisional)
+
+| Comparison | 09:30 | 10:00–15:15 | All origins |
+|------------|-------|-------------|-------------|
+| `t-REG` − `t` (D-028) | −0.024 (p 0.81) | +0.0065 (p 0.37) | +0.0054 (p 0.50) |
+| `t-R0` − `t` (engine) | +0.013 (p 0.56) | +0.0041 (p 0.22) | +0.0044 (p 0.14) |
+| `t-REG` − `t-R0` (range given the engine) | −0.036 (p 0.73) | +0.0024 (p 0.67) | +0.0011 (p 0.88) |
+| `t-REG-sinGap` − `t-sinGap` | −0.133 (p 0.39) | +0.0065 (p 0.37) | +0.0008 (p 0.94) |
+
+1-step, all minutes: `t-REG` − `t-R0` **+0.0117 per minute, p = 3·10⁻⁷**; `t-R0` − `t` −0.0006,
+p = 0.34. That is the same as `t-E0` − `t` in F-017, as it should be: both are the constrained own
+EGARCH-t without the range.
+
+- **Multi-step.** The small intraday gain of `t-REG` splits into engine (+0.004) and range
+  (+0.002). Neither is significant.
+- **Production layer.** `t-REG-sinGap` − `t-sinGap` is identical to `t-REG` − `t` from 10:00 on,
+  because the opening layer only acts on 09:31–10:00. It differs only at 09:30.
+- **1 step.** The gain is entirely the range. On real data it is about 2.7 times what the range
+  gives on the production DGP (+0.0117 against +0.0044 per minute). That is consistent with
+  information beyond the mechanism of (e), but the comparison is post-hoc.
+- **`t-R0` itself:** κ = 0 in 25/25 windows, the optimizer converged in 25/25, α = |γ| in 0/25.
+  1-step hit 4.49 % (Kupiec p = 0.021); opening hit 6.27 % (p = 0.13).
+
+**Conclusions of the addendum**
+
+1. **The pre-registered reading (D-034):** the D-028 comparison is oversized against a DGP without
+   a range channel. The cause is the measurement equation, not the engine. A pass at 60 days would
+   not show that the range enters the variance dynamics.
+2. **This is not cheating in the sense of look-ahead or in-sample fitting.** The gains are out of
+   sample. On the production DGP the range still measures the current volatility, and a filter
+   with estimated parameters benefits from that. What D-028 can still decide at 60 days is the
+   user's adoption question, "does `t-REG` forecast better than the base model?". It cannot decide
+   *why*.
+3. **On real data at 25 days there is no multi-step gain from the range** (+0.0024, p = 0.67).
+   The 1-step gain is large and is all from the range.
+4. **The blocking gate needs attention before the 60-day run** (L-017): on 60-day synthetic
+   samples its opening KS rejects for the production model too.
+
+
+### F-019 — G-07 gap and volume checks: the 2026-11-23 gap is market-wide, and the extreme volumes are the vendor's cumulative volume
+
+G-07 with the two v3.7 checks (D-032) was run on 2026-11-30 for all 11 tickers, 2026-10-21 →
+2026-11-27 (`scripts/check_data_quality.py`). Summary: `results/DQ-2026-11-30/resumen_por_ticker.csv`;
+gaps: `gaps_overnight_pct.csv`.
+
+**a) Overnight gaps.** Two sessions cross the 15 % threshold, both on Monday 2026-11-23:
+NVDA +32.79 % and ORCL +15.09 %. That day **every ticker in the database gapped up**:
+
+| AMD | AMZN | AVGO | GOOGL | META | MSFT | NVDA | ORCL | PLTR | QQQ | SPY |
+|-----|------|------|-------|------|------|------|------|------|-----|-----|
+| +9.7 % | +5.3 % | +5.4 % | +7.0 % | +5.4 % | +4.3 % | **+32.8 %** | **+15.1 %** | +9.6 % | +7.5 % | +4.8 % |
+
+It followed a two-day fall in all of them (open to close):
+
+| Session | SPY | QQQ | AMD | NVDA |
+|---------|-----|-----|-----|------|
+| 2026-11-19 | −2.9 % | −3.9 % | −9.8 % | −5.4 % |
+| 2026-11-20 | −3.2 % | −4.5 % | −10.1 % | −12.4 % |
+| Gap to 11-23 | +4.8 % | +7.5 % | +9.7 % | +32.8 % |
+
+What the data rule out:
+- **A bad closing print on 11-20.** NVDA falls gradually through the session, 143.6 → 125.8 in
+  half-hour steps, with heavy volume.
+- **A time-zone shift.** Every session has its 390 bars and the prices are continuous within the
+  day.
+- **An unadjusted split.** The jump is in all 11 tickers, and NVDA's post-gap level (150–167)
+  matches its level of 11-16 to 11-19, which also matches press reports (F-017 a).
+
+The move is consistent across the database. Whether it is real is for the check of the source.
+Outside 2026-11-23 the largest gaps are below the threshold (GOOGL 11.9 %, AMD 10.3 %, NVDA −14.1 %
+on 11-12).
+
+**b) Extreme volumes.** Bars above 50 × their session's median volume (09:30 exempt) appear in
+every ticker:
+
+| Ticker | NVDA | QQQ | SPY | GOOGL | MSFT | AMZN | META | AMD | ORCL | AVGO | PLTR |
+|--------|------|-----|-----|-------|------|------|------|-----|------|------|------|
+| Bars | 293 | 587 | 161 | 89 | 63 | 47 | 39 | 36 | 35 | 34 | 30 |
+| Sessions (of 27) | 27 | 27 | 27 | 26 | 26 | 24 | 21 | 19 | 20 | 20 | 17 |
+
+In NVDA:
+- **Normal bars sit far below the threshold.** The 90th percentile is 2.7 × the session median.
+- **The flagged bars are 50–600 ×, and their values grow through the day.** On 2026-11-23: 161 M
+  at 09:35, 241 M at 09:52, 313 M at 10:11, … 609 M at 14:24. This is the signature of the day's
+  cumulative volume written into a bar, not of trades in that minute.
+- **The error is upstream.** NVDA's Yahoo 1-minute files (2026-10-28 → 11-18, 6,240 bars) carry
+  exactly the same volumes, the 178 flagged bars included.
+- **The 09:30 auction bar is exempt** at 19–165 × the median. From 11-09 on it holds 18–124 M
+  shares and may be contaminated too (L-016).
+
+**c) Consequences.**
+- No forecast changes. The model does not use volume, and RUN-006's results stand. From v3.7 the
+  notebook sets the flagged volumes to NaN after G-07.
+- Every NVDA session now carries a WARN for its extreme volumes. Errors are unchanged: 0 for NVDA;
+  SPY and ORCL keep the 14 missing minutes of 2026-11-27 (F-014).
+- L-015 is updated: the gap is flagged by G-07 now, and it is market-wide.

@@ -6,20 +6,20 @@ project builds Monte Carlo OHLC forecasts with an EGARCH model, an intraday open
 Brownian bridge. It then evaluates them with the **Probability Integral Transform (PIT)**: if a
 forecast density is correct, `u = F̂(realized)` is i.i.d. Uniform(0,1).
 
-## Status (2026-11-28, v3.6 / RUN-006)
+## Status (2026-11-30, v3.7; last run RUN-006)
 
 | Component | State |
 |-----------|-------|
 | Data loading (PostgreSQL, regular session, NY time) + isolated bad-tick repair | ✅ (D-017) |
-| **Automatic data-quality check**: NYSE calendar, 390 bars per session (210 on early closes), duplicates, OHLC, zero-range bars; stops the notebook on errors; CLI for all tickers | ✅ (G-07, D-022); since v3.6 no "known missing" exceptions (D-029) |
+| **Automatic data-quality check**: NYSE calendar, 390 bars per session (210 on early closes), duplicates, OHLC, zero-range bars; stops the notebook on errors; CLI for all tickers | ✅ (G-07, D-022); since v3.7 also overnight gaps > 15 % and extreme volumes, which the vendor fills with the day's cumulative volume (D-032, F-019) |
 | EGARCH/GARCH fit, zero mean, Student-t / FHS / Normal innovations | ✅ (D-011, D-014) |
-| Opening layer: parametric decay, expanding window, overnight gap (M-03) | ✅ (D-015, D-016); the gap's benefit is not established (F-017) |
+| Opening layer: parametric decay (A, B), expanding window | ✅ (D-016). The overnight gap (M-03) never helped and was **dropped from production** in v3.7 (D-033) |
 | Monte Carlo OHLC via Brownian bridge, own path simulator | ✅ (D-013); bridge bias at h = 1 remains (R-06) |
 | Walk-forward: full sample, 25 test days, cumulative (17,640 obs per variant) and 1-step rolling origins (9,545 obs) | ✅ |
 | Tests: Kupiec, Christoffersen, KS with Holm correction; 1-step and **multi-step** log score + Diebold-Mariano | ✅ |
 | **Synthetic gate (G-04), blocking**: the notebook stops before real data if it fails | ✅ (D-024, D-030) |
-| **Realized volatility (M-04)**: EGARCH-X with the Parkinson range (1-step) and **Realized EGARCH** with a measurement equation for the range (1-step and multi-step) | ✅ exploratory (D-023, D-028; F-015, F-017, F-018) |
-| Unit tests (`tests/`, 38, including reduced synthetic gates) | ✅ |
+| **Realized volatility (M-04)**: EGARCH-X with the Parkinson range (1-step) and **Realized EGARCH** with a measurement equation for the range (1-step and multi-step), with engine and size controls | ✅ exploratory (D-023, D-028, D-034; F-015, F-017, F-018) |
+| Unit tests (`tests/`, 42, including reduced synthetic gates) | ✅ |
 | CRPS, pinball, benchmarks beyond constant σ, Berkowitz | *(planned)* |
 
 **Bottom line.**
@@ -34,16 +34,21 @@ forecast density is correct, `u = F̂(realized)` is i.i.d. Uniform(0,1).
   compares the multi-step log score from 10:00 to 15:15. The difference is positive but not
   significant (+0.0065, p = 0.37), so the rule does not pass. With 25 days the test detects an
   effect of the expected size only about half the time, so this verdict is provisional.
-- **Production stays the zero-mean EGARCH-t (v3.4).** The binding verdicts of D-023, D-028 and
-  the overnight-gap test come at 60 test days, expected around 2027-01-20, with the rules
-  unchanged (D-031).
+- **The range wins even where it should not (F-018 addendum).** On synthetic data with no range
+  term in the variance, the Realized EGARCH still beats a returns-only filter in 6 of 8 seeds.
+  The cause is the measurement equation, not the engine. The gains are out of sample, so this is
+  not cheating: with parameters estimated on 2 days, the bar's range still measures the current
+  volatility. But a pass at 60 days would show a better forecast, not a range channel.
+- **Production is the zero-mean EGARCH-t with the expanding opening layer, without the gap**
+  (D-033). Model search is paused until 60 test days (about 2027-01-20). Before that run the
+  synthetic gate's opening check needs a decision (L-017).
 
 ## Method in one paragraph
 
 For each test day, fit a zero-mean EGARCH(1,1) with Student-t innovations on the 2 previous regular
 sessions (1-minute log-returns in %, overnight gaps removed). Scale the opening minutes by
-`f(m) = 1 + (A + C·x)·exp(−B(m−1))`, where `x = ln(1 + |overnight gap %|)` is known at 09:30 and
-A, B, C are fitted on the standardized residuals of all previous days. Simulate 10,000 paths with
+`f(m) = 1 + A·exp(−B(m−1))`, with A and B fitted on the standardized residuals of all previous
+days (the research variants add `C·ln(1 + |overnight gap %|)` to the amplitude). Simulate 10,000 paths with
 the factor inside the variance recursion, fill each minute with a 20-step Brownian bridge for
 high/low, and score the realized bars by their PIT and log score. The model forecasts volatility,
 not direction (D-019).
@@ -57,25 +62,25 @@ bars pass a data-quality check, and the whole pipeline must pass a synthetic gat
 
 | Model | 1-step: hit / Kupiec p (all) | Opening: hit / KS p | 1-step DM vs `t` | Multi-step DM vs `t` (10:00–15:15) |
 |-------|------------------------------|---------------------|------------------|------------------------------------|
-| `t` (production) | 4.58 % / 0.055 | 5.33 % / 0.18 | — | — |
+| `t` (production until v3.6) | 4.58 % / 0.055 | 5.33 % / 0.18 | — | — |
 | `t-PK` (EGARCH-X, range) | 4.57 % / 0.049 | 5.20 % / 0.35 | +0.0072 / min, p = 0.0013 | (1-step only) |
 | **`t-REG` (Realized EGARCH)** | 4.67 % / 0.14 | 4.40 % / 0.15 | **+0.0112 / min, p = 10⁻⁶** | +0.0065, p = 0.37 |
-| `t-sinGap` (no overnight gap) | 4.60 % / 0.069 | 5.60 % / 0.15 | opening: `t` − `t-sinGap` = −0.021, p = 0.069 | — |
+| `t-sinGap` (production since v3.7) | 4.60 % / 0.069 | 5.60 % / 0.15 | opening: `t` − `t-sinGap` = −0.021, p = 0.069 | — |
 
-Details: [docs/results.md](docs/results.md) (F-017, F-018) and `results/RUN-006/`. The sample
-month contains extreme sessions, including a +33 % overnight gap on 2026-11-23 that could not be
-checked against an independent source (L-015).
+Details: [docs/results.md](docs/results.md) (F-017, F-018 and its addendum) and `results/RUN-006/`.
+The sample month contains extreme sessions. On 2026-11-23, after a two-day fall, every ticker in
+the database gapped up (SPY +4.8 %, NVDA +32.8 %, F-019); the source is being checked (L-015).
 
 ## Documentation
 
 | File | Contents |
 |------|----------|
-| [docs/methodology.md](docs/methodology.md) | What the notebook does (v3.6), step by step |
+| [docs/methodology.md](docs/methodology.md) | What the notebook does (v3.7), step by step |
 | [docs/model_review.md](docs/model_review.md) | Defects R-01…R-15 of the original notebook, with evidence and fixes |
 | [docs/improvement_roadmap.md](docs/improvement_roadmap.md) | Prioritized improvements, what is done, references |
-| [docs/results.md](docs/results.md) | Run log and findings F-001…F-018 |
-| [docs/decisions.md](docs/decisions.md) | Design decisions D-001…D-031 (append-only) |
-| [docs/limitations.md](docs/limitations.md) | What the study cannot claim, L-001…L-015 |
+| [docs/results.md](docs/results.md) | Run log and findings F-001…F-019 |
+| [docs/decisions.md](docs/decisions.md) | Design decisions D-001…D-034 (append-only) |
+| [docs/limitations.md](docs/limitations.md) | What the study cannot claim, L-001…L-017 |
 
 ## Repository layout
 
@@ -85,17 +90,19 @@ Probability Integral Transform/
 ├── .gitignore                  # blocks .env, keys, raw data, logs/; re-includes results/ tables and figures
 ├── .env                        # DB credentials (git-ignored, never commit)
 ├── notebooks/
-│   ├── modelo1.ipynb           # v3.6: config, library cell (tag "lib"), gate, runs, tables, figures
-│   └── archive/                # v3.1 … v3.5 as they were run
+│   ├── modelo1.ipynb           # v3.7: config, library cell (tag "lib"), gate, runs, tables, figures
+│   └── archive/                # v3.1 … v3.6 as they were run
 ├── src/
 │   └── data_quality.py         # G-07: NYSE calendar and per-session checks (pure functions)
 ├── scripts/
 │   ├── check_data_quality.py   # G-07 CLI: all tickers, log + per-day CSV, exit code 1 on errors
 │   ├── m04_potencia_regarch.py # synthetic power study of the D-028 rule (multi-seed)
+│   ├── d034_controles.py       # D-034: size study, t-R0 control, real-data controls (parallel jobs)
 │   ├── m04_sensibilidad_run005.py  # post-hoc robustness of F-015
 │   └── ablation_run003.py      # zero-mean ablation of RUN-003
 ├── results/
-│   └── RUN-002/ … RUN-006/     # CSV tables and PNG figures cited by docs/results.md
+│   ├── RUN-002/ … RUN-006/     # CSV tables and PNG figures cited by docs/results.md
+│   └── DQ-2026-11-30/          # G-07 gap and volume summary, 11 tickers (F-019)
 ├── tests/                      # pytest: bridge, simulators, opening layer, data quality, M-04, Realized EGARCH, synthetic gates
 └── docs/
 ```
@@ -110,10 +117,10 @@ volume`).
 
 ```
 python scripts/check_data_quality.py          # data-quality check, every ticker, up to the last completed session
-python -m pytest tests -q                     # 38 unit tests incl. reduced synthetic gates, no database
+python -m pytest tests -q                     # 42 unit tests incl. reduced synthetic gates, no database
 ```
 
-Then run `notebooks/modelo1.ipynb` (about 2 hours on one core: the synthetic gate and six full
+Then run `notebooks/modelo1.ipynb` (about 2.5 hours on one core: the synthetic gate and eight full
 walk-forward variants). Change `TICKER`, `RUN_ID`, `FECHA_FIN` and the other constants in the
 configuration cell. The notebook stops if the data-quality check finds an error or the synthetic
 gate fails.

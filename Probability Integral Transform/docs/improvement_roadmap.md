@@ -3,14 +3,16 @@
 Proposed changes to `modelo1.ipynb`, in priority order. IDs `R-xx` refer to
 [`model_review.md`](model_review.md).
 
-**Status (2026-11-28, v3.6 / RUN-006).** Done: Phase 0 (I-01…I-05), E-01, E-05a, E-07 (Holm), the
+**Status (2026-11-30, v3.7).** Done: Phase 0 (I-01…I-05), E-01, E-05a, E-07 (Holm), the
 rolling origins, G-03 (partial: `tests/`), G-04 (blocking since v3.5, D-024), M-02 (t and FHS,
-D-011), M-03 (overnight gap only, D-015), an expanding-window parametric opening layer (a step
-toward M-01, D-016), **G-07** (D-022), the 1-step and multi-step log score with Diebold-Mariano
-(part of E-04 and E-06) and **M-04** up to the Realized EGARCH (D-023, D-028; provisional verdict
-D-031). G-01 has started with `src/data_quality.py`. Everything else below is still *(planned)*.
-Results: [`results.md`](results.md) F-005…F-018. Current priorities: see
-[Priorities after v3.6](#priorities-after-v36-set-2026-11-28).
+D-011), an expanding-window parametric opening layer (a step toward M-01, D-016), **G-07**
+(D-022; overnight-gap and extreme-volume checks since v3.7, D-032), the 1-step and multi-step log
+score with Diebold-Mariano (part of E-04 and E-06) and **M-04** up to the Realized EGARCH with its
+D-034 controls (D-023, D-028, D-031, D-034). **M-03 was dropped from production** (D-033). Model
+search is paused until the 60-day run (user decision, 2026-11-30). G-01 has started with
+`src/data_quality.py`. Everything else below is still *(planned)*. Results:
+[`results.md`](results.md) F-005…F-019. Current priorities: see
+[Priorities after v3.7](#priorities-after-v37-set-2026-11-30).
 
 The order matters. Phase 0 makes the backtest produce valid numbers. Without it, no later model
 change can be evaluated.
@@ -76,6 +78,10 @@ Condition the opening variance on information known at 09:30:
 
 Fixes R-07. This probably adds the most predictive power for the first 5–30 minutes.
 
+*Status (v3.7).* Only the overnight gap was tried (D-015). It never improved the opening forecast
+(F-013, F-017: opening DM −0.021, p = 0.069) and was **dropped from production** (D-033). The
+09:30-bar range remains a 1-step sensitivity only. Pre-market data are not stored.
+
 ### M-04 — Range-based / realized-measure models
 
 1-minute bars carry OHLC, and the close-to-close return throws most of it away. Options:
@@ -119,7 +125,7 @@ training windows (5, 10, 20 days), because 2–3 days of 1-minute data is a shor
 | G-04 | Synthetic-data check: simulate from a known seasonal GARCH, run the full pipeline, and verify that the PITs are uniform. This proves the evaluation code works before real data are used |
 | G-05 | Seeds with `np.random.default_rng(...).spawn()`. Remove the global warning suppression |
 | G-06 | `requirements.txt` with pinned `arch`, `pandas`, `scipy`, `statsmodels`, `sqlalchemy`, `psycopg2`, `python-dotenv` |
-| G-07 | **Automatic data-quality check** at load time, before any fit. For every NYSE business day in the requested range: alert if the day is missing or has fewer bars than expected (390, or 210 on early-close days such as 2026-11-27 and 2026-12-24). Also flag duplicated timestamps, OHLC inconsistencies (`low ≤ open, close ≤ high`), zero-range bars at 09:30 and the isolated prints repaired by D-017. Output: a per-day table saved with each run and a hard stop (or an explicit override) when a session is missing. Motivated by the missing 2026-10-28 / 10-29 sessions (L-008), an ingestion problem on the data server. **Done in v3.5** (D-022): `src/data_quality.py`, CLI `scripts/check_data_quality.py`, notebook section 2. First run: F-014 |
+| G-07 | **Automatic data-quality check** at load time, before any fit. For every NYSE business day in the requested range: alert if the day is missing or has fewer bars than expected (390, or 210 on early-close days such as 2026-11-27 and 2026-12-24). Also flag duplicated timestamps, OHLC inconsistencies (`low ≤ open, close ≤ high`), zero-range bars at 09:30 and the isolated prints repaired by D-017. Output: a per-day table saved with each run and a hard stop (or an explicit override) when a session is missing. Motivated by the missing 2026-10-28 / 10-29 sessions (L-008), an ingestion problem on the data server. **Done in v3.5** (D-022): `src/data_quality.py`, CLI `scripts/check_data_quality.py`, notebook section 2. First run: F-014. **v3.7** (D-032): overnight gaps above 15 % and extreme volumes (the vendor's cumulative volume) as WARN; F-019 |
 
 ## Priorities after v3.4 (set 2026-11-27)
 
@@ -170,6 +176,11 @@ the 1-step gain is large (DM p = 10⁻⁶ against `t`, 0.002 against `t-PK`) and
 in 25/25 windows, with α off its bound. The pre-registered multi-step rule does **not** pass
 (+0.0065, p = 0.37; power about 50 % at 25 days). Provisional (D-031); production stays `t`.
 
+*Status (v3.7, D-034).* The controls show that `t-REG` also beats a returns-only filter on a DGP
+with no range channel (6/8 seeds at 60 days, the measurement equation and not the engine). A D-028
+pass at 60 days would show a better forecast, not a range channel in the variance (F-018
+addendum).
+
 **3. Full-day seasonality (M-01) vs the 2-parameter opening layer.** Today f = 1 after 10:00, so
 the afternoon and closing rise is left to the EGARCH. Options:
 - 390 free factors: with 22–60 days, each minute's factor comes from 22–60 observations.
@@ -202,6 +213,31 @@ WARN for |gap| above a threshold, cross-checked against a second source, would h
 **4. If D-028 passes at 60 days:** make `t-REG` the production model for the cumulative close
 and keep the bridge for high/low only after a high/low check (L-014). If it fails: keep `t-REG`
 as a 1-step forecaster only, as with `t-PK`.
+
+## Priorities after v3.7 (set 2026-11-30)
+
+Model search is paused until the 60-day run; infrastructure and data quality come first.
+
+**1. Decide two things before the 60-day run, and pre-register them.**
+- *The gate's opening KS (L-017).* On 60-day synthetic samples it rejects for every variant,
+  because the generator applies its opening seasonality outside the variance recursion. Either
+  align the generator with D-013, or make that check informative.
+- *How D-028 is read.* The attribution clause of D-034 cannot be met (F-018 addendum), so the
+  binding verdict answers "does `t-REG` forecast better?", not "why?". An optional oracle check
+  (`t` with the DGP's true parameters) would test whether the range only corrects estimation
+  error.
+
+**2. G-01 refactor (next block).** Move the lib cell into `src/` (`models.py`, `simulate.py`,
+`evaluate.py`, `data.py`); the notebook only orchestrates and plots. Acceptance: the refactored
+code reproduces RUN-006 exactly (per-day fits and the DM statistics), as `scripts/d034_controles.py`
+already does, and the tests import from `src/`.
+
+**3. Accumulate to 60 test days** (62 sessions, about 2027-01-20), then run v3.7+ unchanged
+(RUN-007 or later). If the source correction of 2026-11-20 / 11-23 changes the database, set
+`REPRO_HASTA` to that date.
+
+**4. Volume.** Not used by the model; extreme volumes are set to NaN (D-032). A clean source is
+needed before any use (L-016).
 
 ## Suggested sequence
 
