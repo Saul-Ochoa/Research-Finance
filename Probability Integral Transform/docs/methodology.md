@@ -1,7 +1,9 @@
-# Methodology — `modelo1.ipynb` (v3.6)
+# Methodology — `modelo1.ipynb` (v3.7)
 
-This document describes **what the notebook does in v3.6** (RUN-006, 2026-11-28), step by step.
-v3.6 keeps the v3.4 production model unchanged. It runs on the full sample (D-029) and adds a
+This document describes **what the notebook does in v3.7** (2026-11-30; next run RUN-007), step by step.
+v3.7 drops the overnight gap from the production opening layer (production = `t-sinGap`, D-033),
+adds an overnight-gap check and an extreme-volume check to G-07 (D-032), and adds the two control
+variants of D-034 (`t-R0`, `t-REG-sinGap`, § 5c). v3.6 (RUN-006) kept the v3.4 production model unchanged. It runs on the full sample (D-029) and adds a
 Realized EGARCH with a measurement equation for the range, which forecasts several steps ahead
 (M-04 full, § 5c), together with an exact multi-step log score (§ 10). v3.5 added the
 data-quality check (G-07, § 3), the 1-step Parkinson variant (M-04 base, § 5b) and the blocking
@@ -66,7 +68,7 @@ early-close day.
 | Severity | Problem |
 |----------|---------|
 | ERROR | Missing session; missing minutes; duplicated timestamps; OHLC inconsistency (`low > min(open, close)` or `high < max(open, close)`); missing or non-positive price; bars on a non-session day |
-| WARN | Missing session listed in `DQ_SESIONES_CONOCIDAS` (NVDA: 2026-10-28, 10-29); bars outside the session hours; zero-range bars (high = low) with volume; isolated prints of the D-017 type (repaired in the next step) |
+| WARN | Missing session listed in `DQ_SESIONES_CONOCIDAS` (empty since v3.6); bars outside the session hours; zero-range bars (high = low) with volume; isolated prints of the D-017 type (repaired in the next step); **overnight gap** above ±15 % (`GAP_OVERNIGHT`, simple return from the previous NYSE session's last close to the 09:30 open, v3.7); **extreme volume**, a bar above 50 × its session's median volume except 09:30 (`VOLUMEN_EXTREMO`, v3.7) |
 
 Any ERROR stops the notebook unless `DQ_PERMITIR_ERRORES = True`. The per-day table and the list
 of problems are saved as `calidad_datos.csv` and `calidad_incidencias.csv`. The same check runs
@@ -74,6 +76,10 @@ from the command line for every ticker in the table (`python scripts/check_data_
 checks up to the last *completed* session, because the database is filled during the day, writes
 `logs/data_quality.log` and `logs/data_quality_<TICKER>.csv`, and exits with code 1 on any ERROR so
 that a scheduled run can raise an alert.
+
+**Extreme volumes (D-032).** The vendor writes the day's cumulative volume into some bars (F-019).
+After G-07 those volumes (`volumen_extremo`: > 50 × the session median, 09:30 exempt) are set to
+NaN. The model does not use volume; only G-07's zero-range check and the opening table do.
 
 **Bad-tick repair (D-017).** `limpiar_ticks` scans each day's close-to-close log returns. A bar
 with |r_t| > 5 % that reverts within 1–2 minutes (`|ln(C_{t+k}/C_{t−1})| < 0.25·|r_t|`) is an
@@ -210,6 +216,13 @@ separate. The variant is `t-REG`.
 | Opening layer | The same expanding layer with the gap (§ 6), fitted on this filter's residuals |
 | Forecasts | 1-step and multi-step (D-008a). The simulator (`simular_regarch`) draws `e ~ t(ν̂)` and `u = max(σ̂_u ε, floor)`, ε ~ N(0, 1), where the floor is the physical lower bound `ln P* ≥ ln h + ln e² − ln(4 ln 2)` given the simulated return. High/low come from the same bridge as production |
 
+**Controls (v3.7, D-034).** `t-R0` uses the same engine, filter, opening layer and simulator
+with κ = 0 and the variance estimated from the returns likelihood alone (`sin_rango=True`). Fixing
+κ = 0 is not enough, because the measurement equation still informs ω, α and β through φ ln h and
+e = r/√h. `t-REG` − `t-R0` is the gain from the range given the engine; `t-R0` − `t` is the
+engine (own MLE with α ≥ |γ|, no GARCH fallback). `t-REG-sinGap` is `t-REG` on the production
+layer. All three comparisons are secondary.
+
 **Why it can replace the shock with the range.** In reduced form, with the range observed, the
 next log variance responds to the return through `α(|e| − c) − κδ ln(1 + e²) + γe`. That can be
 negative for moderate |e| although α ≥ |γ|, which is what the EGARCH-X wanted when its α sat on
@@ -256,6 +269,11 @@ the current window's EGARCH.
 custom likelihood. The multiplicative opening factor gives the same economic content: the
 overnight gap raises the opening variance. Because the simulator feeds the factor into the
 recursion (§ 9), the gap also raises the variance after 10:00 (D-015).
+
+**Production (v3.7, D-033).** The gap is dropped from production: the production variant is
+`t-sinGap` (C = 0, A and B fitted as above), and the single-day forecast uses it. `t` (with the
+gap) keeps running because the comparisons registered in D-023 and D-028 are defined against it,
+and because it gives the M-03 test (F-017).
 
 **Identification (F-013 e).** Without the gap, the expanding fit is stable: A 2.4–4.1, B
 0.23–0.39 after the first 3 windows. With the gap, x_d varies little on most days (0.4–1.5), so
@@ -364,8 +382,9 @@ synthetic sessions, 1,000 paths, origins every 60 minutes, thresholds at 1 %) in
 expanding, A ≤ 3 vs 10, with and without the gap, and the 09:30 bar range as the covariate
 instead of the gap.
 
-**Variants in one run.** `t` (main), `FHS`, `Normal`, `t-sinGap` (C = 0), `t-rolling` (the
-v3.3 layer) and `t-REG` (§ 5c), all with 1-step and cumulative forecasts; `t-PK` and `t-E0` (§ 5b) with 1-step
+**Variants in one run.** `t` (reference of the registered rules), `FHS`, `Normal`, `t-sinGap`
+(C = 0; production since v3.7), `t-rolling` (the v3.3 layer), `t-REG` (§ 5c) and, since v3.7,
+`t-R0` and `t-REG-sinGap` (D-034), all with 1-step and cumulative forecasts; `t-PK` and `t-E0` (§ 5b) with 1-step
 forecasts only. Everything else is identical, so differences are attributable.
 
 ## 11. Outputs and reproducibility
@@ -383,23 +402,28 @@ Each run writes to `results/RUN-xxx/`:
   `m04full_dm_1step.csv`, `m04full_calibracion.csv`, `m04full_parametros.csv`,
   `m04full_regla_D028.csv`, `m04full_potencia*.csv` (power study), `t-REG_*.csv`,
   `gate_informativo.csv`, `m04full_realized_egarch.png`;
-- full-sample baseline (v3.6): `m03_dm_apertura.csv`, `m03_m1.csv`, `linea_base_vs_run005.csv`;
+- full-sample baseline (v3.6): `m03_dm_apertura.csv`, `m03_m1.csv`, `linea_base_vs_run005.csv`
+  (v3.7: `linea_base_vs_run-006.csv`);
+- D-034 (v3.7): `m04full_dm_d034.csv`; the size and power study of `scripts/d034_controles.py`
+  writes `d034_tamano*.csv`, `d034_potencia_r0*.csv` and `d034_real*.csv`;
 - `run_info.txt`: SHA-256 of the code cells and `src/data_quality.py`, data range, variants,
   walk-forward times and the pass/fail criteria. RUN-005 checked that its production tables equal
   RUN-004's (D-025); RUN-006 checks that its test days before the back-fill reproduce RUN-005's
-  per-day fits (D-029).
+  per-day fits (D-029). From v3.7 the test days whose data equal RUN-006's (dates before
+  `REPRO_HASTA`) must reproduce RUN-006's per-day fits exactly.
 
 The pure functions live in one notebook cell tagged `lib`; the data-quality check lives in
 `src/data_quality.py` (the first module of G-01). `tests/` checks both without a database:
 `python -m pytest tests -q`.
 
-## 12. Configuration reference (v3.6)
+## 12. Configuration reference (v3.7)
 
 | Constant | Value | Meaning |
 |----------|-------|---------|
 | `TICKER` | `"NVDA"` | Symbol |
 | `FECHA_FIN` | `None` | Last completed session (D-029); a date caps the sample (RUN-005: 2026-11-25) |
-| `RUN_ID` | `"RUN-006"` | Output folder |
+| `RUN_ID` | `"RUN-007"` | Output folder |
+| `PRODUCCION` | `"t-sinGap"` | Production variant (D-033); used by the single-day forecast |
 | `SEED` | 42 | RNG seed |
 | `N_TRAIN_DIAS_STATS` | 2 | EGARCH training days per walk-forward step |
 | `HORIZONTE_STATS` | 30 | Horizons of the cumulative forecast |
@@ -408,16 +432,19 @@ The pure functions live in one notebook cell tagged `lib`; the data-quality chec
 | `N_SUB` | 20 | Bridge sub-steps per minute |
 | `N_OPEN` | 30 | Minutes covered by the opening layer |
 | `U_VENTANA` | `"expanding"` | Opening-layer pool |
-| `X_OPEN` | `"gap"` | Opening covariate (`None`, `"gap"`, `"rango"`) |
+| `X_OPEN` | `"gap"` | Opening covariate of `t`, `t-REG` and the other gap variants (`None`, `"gap"`, `"rango"`); production uses `None` |
 | `A_MAX`, `C_MAX` | 10, 10 | Numerical bounds of the opening layer |
 | `MIN_DIAS_X` | 5 | Days with a gap needed to fit C |
 | `TICK_UMBRAL_PCT`, `TICK_VENTANA` | 5.0, 2 | Isolated-print threshold (%) and reversion window (min) |
 | `DQ_SESIONES_CONOCIDAS` | empty | Missing sessions reported as WARN instead of ERROR (G-07; RUN-005: 2026-10-28, 10-29) |
 | `DQ_PERMITIR_ERRORES` | `False` | Continue despite data-quality errors |
+| `DQ_UMBRAL_GAP_PCT`, `DQ_FACTOR_VOLUMEN` | 15.0, 50.0 | G-07 overnight-gap threshold (%) and extreme-volume factor (D-032) |
 | `PERMITIR_GATE_FALLIDO` | `False` | Continue despite a failed synthetic gate |
 | `VARIANTES_1STEP` | `t-PK`, `t-E0` | M-04 base variants (1-step only) |
 | `ORIGENES_APERTURA`, `ORIGENES_INTRADIA` | [0]; 30, 45, …, 345 | Origin sets of the D-028 rule |
 | `COSTO_MAX_D028` | 2.0 | Maximum runtime of `t-REG` relative to `t` |
+| `COMP_D034` | (`t-REG`, `t-R0`), (`t-R0`, `t`), (`t-REG-sinGap`, `t-sinGap`) | Secondary comparisons (D-034) |
+| `REF_RUN`, `REPRO_HASTA` | `"RUN-006"`, `"2026-11-28"` | Reference run and first date whose data may differ from it |
 | `ALPHA_CI` | 0.95 | Interval coverage |
 | `FAIL_THRESHOLD` | 0.20 | Share of rejecting days that flags "⚠️ inestable" |
 | `VENTANA_TRAIN`, `HORIZONTE_TEST` | 1,170, 5 | Single-day visual backtest |

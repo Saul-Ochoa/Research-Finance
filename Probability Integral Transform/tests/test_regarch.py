@@ -135,3 +135,20 @@ def test_cierre_temprano(lib):
     assert (lg["estado"] == "ok").all() and corto["m"].max() <= 209 and corto["o"].max() == 120
     assert len(b[b["dia"] == pd.Timestamp("2026-11-19").date()]) == 209
     assert np.isfinite(a["ls_cum"]).all()
+
+
+def test_kappa_fijo_cero_es_el_egarch_sin_rango(lib, sint):
+    """t-R0 (D-034): κ = 0 and the variance estimated from the returns alone. Here the α ≥ |γ|
+    constraint does not bind, so the fit equals arch's EGARCH-t; the free t-REG fit nests it."""
+    r = lib["retornos_sin_gaps"](sint["close"]).iloc[:4000]
+    P = lib["parkinson_cc"](sint).reindex(r.index).to_numpy()
+    m = lib["minuto_del_dia"](r.index)
+    f0 = lib["ajustar_regarch"](r, P, m, "t", sin_rango=True)
+    f1 = lib["ajustar_regarch"](r, P, m, "t")
+    q0 = dict(zip(f0["nombres"], f0["params"]))
+    assert f0["ok"] and q0["kappa"] == 0.0 and np.isnan(f0["se"]["kappa"]) and np.isfinite(f0["se"]["beta"])
+    assert np.isnan(f0["se"]["phi"]) and 0 <= q0["delta"] <= q0["phi"]
+    assert abs(f0["loglik_r"] - f0["loglik_arch"]) < 0.05
+    assert f1["loglik"] >= f0["loglik"] - 1e-6
+    with pytest.raises(ValueError):
+        lib["walk_forward"](sint, {"mean": "Zero", "dist": "t", "innov": "t"}, sin_rango=True)

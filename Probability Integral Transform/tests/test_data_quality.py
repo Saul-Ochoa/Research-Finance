@@ -129,3 +129,48 @@ def test_ultima_sesion_completa():
     assert f(pd.Timestamp("2026-11-28 10:00", tz=TZ)) == date(2026, 11, 27)     # Saturday
     assert f(pd.Timestamp("2026-11-30 15:59", tz=TZ)) == date(2026, 11, 27)
     assert f(pd.Timestamp("2026-11-30 16:00", tz=TZ)) == date(2026, 11, 30)
+
+
+def _escalar_dia(df, dia, k):
+    df = df.copy()
+    sel = df.index.date == pd.Timestamp(dia).date()
+    df.loc[sel, ["open", "high", "low", "close"]] *= k
+    return df
+
+
+def test_gap_overnight():
+    base = _barras(["2026-11-20", "2026-11-23", "2026-11-24"])
+    gr = _escalar_dia(_escalar_dia(base, "2026-11-23", 1.20), "2026-11-24", 1.20)   # +20 % over the weekend
+    por_dia, inc = dq.chequear_calidad(gr)
+    g = inc[inc["codigo"] == "GAP_OVERNIGHT"]
+    assert g["fecha"].tolist() == [date(2026, 11, 23)] and (g["severidad"] == "WARN").all()
+    assert por_dia.loc[date(2026, 11, 23), "gap_overnight_pct"] == pytest.approx(20.0, abs=0.2)
+    assert np.isnan(por_dia.loc[date(2026, 11, 20), "gap_overnight_pct"])            # no previous session
+    chico = _escalar_dia(_escalar_dia(base, "2026-11-23", 0.86), "2026-11-24", 0.86)  # −14 %: below 15 %
+    _, inc = dq.chequear_calidad(chico)
+    assert "GAP_OVERNIGHT" not in _codigos(inc)
+    _, inc = dq.chequear_calidad(chico, umbral_gap_pct=10.0)
+    assert "GAP_OVERNIGHT" in _codigos(inc)
+
+
+def test_gap_overnight_no_cruza_sesion_ausente():
+    df = _escalar_dia(_barras(["2026-10-27", "2026-10-30"]), "2026-10-30", 1.5)
+    por_dia, inc = dq.chequear_calidad(df)
+    assert "GAP_OVERNIGHT" not in _codigos(inc) and "SESION_AUSENTE" in _codigos(inc)
+    assert np.isnan(por_dia.loc[date(2026, 10, 30), "gap_overnight_pct"])
+    assert dq.gaps_overnight(df).isna().all()
+
+
+def test_volumen_extremo():
+    df = _barras(["2026-11-24", "2026-11-25"])
+    df.iloc[90, df.columns.get_loc("volume")] = 1000.0 * 60       # 11:00, 60 × the median
+    df.iloc[100, df.columns.get_loc("volume")] = 1000.0 * 40      # 40 ×: below the factor
+    df.iloc[390, df.columns.get_loc("volume")] = 1000.0 * 500     # 09:30 of 11-25: opening auction, exempt
+    m = dq.volumen_extremo(df)
+    assert m.sum() == 1 and m.iloc[90]
+    por_dia, inc = dq.chequear_calidad(df)
+    v = inc[inc["codigo"] == "VOLUMEN_EXTREMO"]
+    assert v["fecha"].tolist() == [date(2026, 11, 24)] and v["n"].tolist() == [1]
+    assert "at 11:00" in v["detalle"].iloc[0] and (v["severidad"] == "WARN").all()
+    assert por_dia.loc[date(2026, 11, 25), "volumen_extremo"] == 0
+    assert dq.volumen_extremo(df.drop(columns="volume")).sum() == 0

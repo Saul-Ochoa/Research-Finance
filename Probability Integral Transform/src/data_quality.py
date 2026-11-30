@@ -18,6 +18,12 @@ WARN   SESION_AUSENTE_CONOCIDA a missing session listed in ``sesiones_conocidas`
        RANGO_CERO              high == low on a bar with volume > 0
        PRINT_AISLADO           |r| > umbral % that reverts within `ventana` minutes (D-017 rule;
                                the notebook repairs these at load time)
+       GAP_OVERNIGHT           |O_09:30 / C_last of the previous NYSE session − 1| > umbral_gap_pct
+                               (v3.7, D-032). Computed only when the previous NYSE session has bars
+       VOLUMEN_EXTREMO         bar volume > factor_volumen × the session's median bar volume, except
+                               the 09:30 bar (opening auction). The vendor writes the day's
+                               cumulative volume into some bars (F-019); `volumen_extremo` returns
+                               the mask so the notebook can set those volumes to NaN
 """
 from __future__ import annotations
 
@@ -45,7 +51,9 @@ CIERRE_NORMAL = time(16, 0)
 SEVERIDAD = {"SESION_AUSENTE": "ERROR", "BARRAS_FALTANTES": "ERROR", "DUPLICADOS": "ERROR",
              "OHLC_INCONSISTENTE": "ERROR", "PRECIO_INVALIDO": "ERROR", "DIA_NO_HABIL": "ERROR",
              "SESION_AUSENTE_CONOCIDA": "WARN", "FUERA_DE_HORARIO": "WARN", "RANGO_CERO": "WARN",
-             "PRINT_AISLADO": "WARN"}
+             "PRINT_AISLADO": "WARN", "GAP_OVERNIGHT": "WARN", "VOLUMEN_EXTREMO": "WARN"}
+UMBRAL_GAP_PCT = 15.0          # D-032: user's threshold on the simple overnight return
+FACTOR_VOLUMEN = 50.0          # D-032: × the session's median bar volume
 
 
 def _fecha(x) -> date:
@@ -102,8 +110,49 @@ def _prints_aislados(c: np.ndarray, mismo_dia: np.ndarray, umbral_pct: float, ve
     return np.asarray(out, dtype=int)
 
 
+def _a_ny(df: pd.DataFrame) -> pd.DataFrame:
+    idx = pd.DatetimeIndex(df.index)
+    out = df.copy()
+    out.index = idx.tz_localize(TZ) if idx.tz is None else idx.tz_convert(TZ)
+    return out.sort_index(kind="stable")
+
+
+def volumen_extremo(df: pd.DataFrame, factor: float = FACTOR_VOLUMEN) -> pd.Series:
+    """Boolean mask (aligned with df's index, NY time): bars whose volume exceeds `factor` × the
+    median bar volume of their session, except the 09:30 bar, whose opening-auction volume is
+    legitimately 20–80 × the median (F-019). All False when df has no volume column."""
+    if "volume" not in df:
+        return pd.Series(False, index=df.index)
+    idx = pd.DatetimeIndex(df.index)
+    ny = idx.tz_localize(TZ) if idx.tz is None else idx.tz_convert(TZ)
+    vol = pd.Series(df["volume"].to_numpy(float), index=np.arange(len(df)))
+    dia = pd.Series(ny.date, index=vol.index)
+    med = vol.groupby(dia).transform("median")
+    apertura = (ny.hour == APERTURA.hour) & (ny.minute == APERTURA.minute)
+    with np.errstate(invalid="ignore"):
+        m = (vol.to_numpy() > factor * med.to_numpy()) & (med.to_numpy() > 0) & ~apertura
+    return pd.Series(m, index=df.index)
+
+
+def gaps_overnight(df: pd.DataFrame) -> pd.Series:
+    """Simple overnight return in %, 100 · (O_first,d / C_last,d−1 − 1), per session date. NaN when
+    the previous NYSE session has no bars (the gap would span a missing session)."""
+    df = _a_ny(df).between_time("09:30", "15:59")
+    fechas = np.array(df.index.date)
+    g = df.groupby(fechas).agg(o=("open", "first"), c=("close", "last"))
+    out = {}
+    dias = list(g.index)
+    for i, d in enumerate(dias):
+        prev = (pd.Timestamp(d) - pd.Timedelta(days=1)).date()
+        while not es_sesion(prev):
+            prev = (pd.Timestamp(prev) - pd.Timedelta(days=1)).date()
+        out[d] = 100 * (g.loc[d, "o"] / g.loc[prev, "c"] - 1) if (i and dias[i - 1] == prev) else np.nan
+    return pd.Series(out, name="gap_overnight_pct", dtype=float)
+
+
 def chequear_calidad(df: pd.DataFrame, desde=None, hasta=None, sesiones_conocidas=(),
-                     umbral_tick_pct: float = 5.0, ventana_tick: int = 2):
+                     umbral_tick_pct: float = 5.0, ventana_tick: int = 2,
+                     umbral_gap_pct: float = UMBRAL_GAP_PCT, factor_volumen: float = FACTOR_VOLUMEN):
     """Data-quality check of 1-minute regular-session bars.
 
     df: index = bar start time (tz-aware, converted to New York), columns open/high/low/close and
@@ -115,8 +164,8 @@ def chequear_calidad(df: pd.DataFrame, desde=None, hasta=None, sesiones_conocida
     Returns (por_dia, incidencias):
       por_dia     one row per session in the range (plus any non-session day with bars):
                   barras, esperadas, faltantes, primera_faltante, fuera_de_horario, duplicados,
-                  ohlc_inconsistente, precio_invalido, rango_cero, prints_aislados, estado
-                  (OK / WARN / ERROR) and motivo.
+                  ohlc_inconsistente, precio_invalido, rango_cero, prints_aislados,
+                  gap_overnight_pct, volumen_extremo, estado (OK / WARN / ERROR) and motivo.
       incidencias one row per problem: fecha, severidad, codigo, n, detalle.
     """
     idx = pd.DatetimeIndex(df.index)
@@ -131,8 +180,10 @@ def chequear_calidad(df: pd.DataFrame, desde=None, hasta=None, sesiones_conocida
         raise ValueError("empty frame and no date range given")
     conocidas = {_fecha(d) for d in sesiones_conocidas}
     cal = sesiones_nyse(desde, hasta)
+    gap = gaps_overnight(df[fechas <= hasta]) if len(df) else pd.Series(dtype=float)  # the day before `desde` counts
     en_rango = (fechas >= desde) & (fechas <= hasta)
     df, fechas = df[en_rango], fechas[en_rango]
+    vext = volumen_extremo(df, factor_volumen).to_numpy() if len(df) else np.array([], bool)
 
     o, h, lo, c = (df[k].to_numpy(float) for k in ("open", "high", "low", "close"))
     vol = df["volume"].to_numpy(float) if "volume" in df else np.ones(len(df))
@@ -172,7 +223,8 @@ def chequear_calidad(df: pd.DataFrame, desde=None, hasta=None, sesiones_conocida
                 "primera_faltante": faltan[0].strftime("%H:%M") if len(faltan) else "",
                 "fuera_de_horario": int((~dentro).sum()), "duplicados": int(dup[sel].sum()),
                 "ohlc_inconsistente": int(ohlc_mal[sel].sum()), "precio_invalido": int(invalido[sel].sum()),
-                "rango_cero": int(rango_cero[sel].sum()), "prints_aislados": int(prints[sel].sum())}
+                "rango_cero": int(rango_cero[sel].sum()), "prints_aislados": int(prints[sel].sum()),
+                "gap_overnight_pct": float(gap.get(d, np.nan)), "volumen_extremo": int(vext[sel].sum())}
         if not habil:
             anota(d, "DIA_NO_HABIL", sel.sum(), f"{sel.sum()} bars on a non-session day")
         elif sel.sum() == 0:
@@ -197,6 +249,15 @@ def chequear_calidad(df: pd.DataFrame, desde=None, hasta=None, sesiones_conocida
         if fila["prints_aislados"]:
             anota(d, "PRINT_AISLADO", fila["prints_aislados"], "at "
                   + ", ".join(t.strftime("%H:%M") for t in t_d[prints[sel]][:5]))
+        if np.isfinite(fila["gap_overnight_pct"]) and abs(fila["gap_overnight_pct"]) > umbral_gap_pct:
+            anota(d, "GAP_OVERNIGHT", 1, f"overnight return {fila['gap_overnight_pct']:+.2f} % "
+                  f"(|gap| > {umbral_gap_pct:g} %): check splits, bad closing prints and the source")
+        if fila["volumen_extremo"]:
+            v_d = df["volume"].to_numpy(float)[sel][vext[sel]]
+            anota(d, "VOLUMEN_EXTREMO", fila["volumen_extremo"],
+                  f"volume > {factor_volumen:g}× the session median (max {v_d.max() / 1e6:.1f} M) at "
+                  + ", ".join(t.strftime("%H:%M") for t in t_d[vext[sel]][:5])
+                  + (" …" if fila["volumen_extremo"] > 5 else ""))
         sev = {i["severidad"] for i in inc if i["fecha"] == d}
         fila["estado"] = "ERROR" if "ERROR" in sev else "WARN" if "WARN" in sev else "OK"
         fila["motivo"] = "; ".join(i["codigo"] for i in inc if i["fecha"] == d)
