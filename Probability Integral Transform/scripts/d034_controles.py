@@ -13,17 +13,14 @@ Three kinds of job, each writing pickles to --workdir; --resumir builds the tabl
     python scripts/d034_controles.py --jobs size:601 real:t-R0 --workdir <dir>
     python scripts/d034_controles.py --resumir --workdir <dir> --pow-dir <dir with pow_5xx.pkl> --out results/RUN-006
 
-The lib is read from the notebook's cell tagged 'lib' (or PIT_LIB_FILE). Real data come from PostgreSQL with
+The library is imported from src/ (src.lib, G-01). Real data come from PostgreSQL with
 the notebook's query and cleaning (credentials from .env, never printed).
 """
 import argparse
-import os
 import sys
 import warnings
 from pathlib import Path
-from urllib.parse import quote_plus
 
-import nbformat
 import numpy as np
 import pandas as pd
 
@@ -45,15 +42,10 @@ FIN_REAL = "2026-11-27"
 
 
 def cargar_lib():
-    alt = os.environ.get("PIT_LIB_FILE")
-    if alt:
-        src = Path(alt).read_text(encoding="utf-8")
-    else:
-        nb = nbformat.read(ROOT / "notebooks" / "modelo1.ipynb", as_version=4)
-        src = next(c.source for c in nb.cells if c.cell_type == "code" and "lib" in c.metadata.get("tags", []))
-    ns: dict = {}
-    exec(compile(src, "modelo1.ipynb[lib]", "exec"), ns)
-    return ns
+    """The library namespace (src.lib since G-01, v3.8) as a dict."""
+    sys.path.insert(0, str(ROOT))
+    import src.lib as L
+    return vars(L)
 
 
 def indice_sintetico():
@@ -63,21 +55,9 @@ def indice_sintetico():
 
 
 def cargar_real(lib):
-    from dotenv import load_dotenv
-    from sqlalchemy import create_engine, text
-    load_dotenv(ROOT / ".env")
-    url = (f"postgresql+psycopg2://{os.getenv('DB_USER')}:{quote_plus(os.getenv('DB_PASS', ''))}"
-           f"@{os.getenv('DB_HOST')}:{os.getenv('DB_PORT')}/{os.getenv('DB_NAME')}")
-    q = text("SELECT bar_time_utc, open, high, low, close, volume FROM public.stock_bars_1m "
-             "WHERE symbol = 'NVDA' AND market_session = 'REGULAR' ORDER BY bar_time_utc")
-    with create_engine(url, pool_pre_ping=True).connect() as conn:
-        df = pd.read_sql(q, conn)
-    df["bar_time_utc"] = pd.to_datetime(df["bar_time_utc"], utc=True)
-    df = df.set_index("bar_time_utc").sort_index()
-    df.index = df.index.tz_convert("America/New_York")
-    df = df[df.index.date <= pd.Timestamp(FIN_REAL).date()]
-    df = df.between_time("09:30", "15:59").dropna(subset=["close"])
-    df, _ = lib["limpiar_ticks"](df, 5.0, 2)
+    """The RUN-006 sample with the notebook's loader and cleaning (src.data, G-01)."""
+    df_raw = lib["cargar_barras"]("NVDA", hasta=FIN_REAL)
+    df, _, _ = lib["preparar_barras"](df_raw, 5.0, 2)
     return df
 
 

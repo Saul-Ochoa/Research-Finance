@@ -141,7 +141,7 @@ def _escalar_dia(df, dia, k):
 def test_gap_overnight():
     base = _barras(["2026-11-20", "2026-11-23", "2026-11-24"])
     gr = _escalar_dia(_escalar_dia(base, "2026-11-23", 1.20), "2026-11-24", 1.20)   # +20 % over the weekend
-    por_dia, inc = dq.chequear_calidad(gr)
+    por_dia, inc = dq.chequear_calidad(gr, eventos_conocidos={})     # generic path, no event registry
     g = inc[inc["codigo"] == "GAP_OVERNIGHT"]
     assert g["fecha"].tolist() == [date(2026, 11, 23)] and (g["severidad"] == "WARN").all()
     assert por_dia.loc[date(2026, 11, 23), "gap_overnight_pct"] == pytest.approx(20.0, abs=0.2)
@@ -149,7 +149,7 @@ def test_gap_overnight():
     chico = _escalar_dia(_escalar_dia(base, "2026-11-23", 0.86), "2026-11-24", 0.86)  # −14 %: below 15 %
     _, inc = dq.chequear_calidad(chico)
     assert "GAP_OVERNIGHT" not in _codigos(inc)
-    _, inc = dq.chequear_calidad(chico, umbral_gap_pct=10.0)
+    _, inc = dq.chequear_calidad(chico, umbral_gap_pct=10.0, eventos_conocidos={})
     assert "GAP_OVERNIGHT" in _codigos(inc)
 
 
@@ -174,3 +174,26 @@ def test_volumen_extremo():
     assert "at 11:00" in v["detalle"].iloc[0] and (v["severidad"] == "WARN").all()
     assert por_dia.loc[date(2026, 11, 25), "volumen_extremo"] == 0
     assert dq.volumen_extremo(df.drop(columns="volume")).sum() == 0
+
+
+def test_gap_evento_conocido_es_info_y_no_toca_los_datos():
+    base = _barras(["2026-11-20", "2026-11-23", "2026-11-24"])
+    gr = _escalar_dia(_escalar_dia(base, "2026-11-23", 1.33), "2026-11-24", 1.33)
+    antes = gr.copy()
+    por_dia, inc = dq.chequear_calidad(gr)                          # 2026-11-23 is in the registry
+    g = inc[inc["fecha"] == date(2026, 11, 23)]
+    assert g["codigo"].tolist() == ["GAP_EVENTO_CONOCIDO"] and g["severidad"].tolist() == ["INFO"]
+    assert por_dia.loc[date(2026, 11, 23), "estado"] == "OK"
+    pd.testing.assert_frame_equal(gr, antes)                        # G-07 never modifies the data
+    _, inc = dq.chequear_calidad(gr, eventos_conocidos={})           # without the registry: WARN
+    assert inc.loc[inc["fecha"] == date(2026, 11, 23), "codigo"].tolist() == ["GAP_OVERNIGHT"]
+
+
+def test_limpieza_no_toca_un_gap_overnight_real():
+    """D-037: the D-017 repair works within the day; a +33 % overnight gap stays in the prices."""
+    from src.data import limpiar_ticks
+    base = _barras(["2026-11-20", "2026-11-23"])
+    gr = _escalar_dia(base, "2026-11-23", 1.33)
+    limpio, reporte = limpiar_ticks(gr, 5.0, 2)
+    assert reporte.empty
+    pd.testing.assert_frame_equal(limpio[["open", "high", "low", "close"]], gr[["open", "high", "low", "close"]])

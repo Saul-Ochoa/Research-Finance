@@ -1,7 +1,9 @@
-# Methodology — `modelo1.ipynb` (v3.7)
+# Methodology — `modelo1.ipynb` (v3.8)
 
-This document describes **what the notebook does in v3.7** (2026-11-30; next run RUN-007), step by step.
-v3.7 drops the overnight gap from the production opening layer (production = `t-sinGap`, D-033),
+This document describes **what the notebook does in v3.8** (2026-11-30; next run RUN-007), step by step.
+v3.8 moves the library to `src/` without changing it (G-01, D-038; layout in § 11), aligns the
+gate's production DGP with the pipeline (D-035, § 10) and reports confirmed market events in G-07
+as INFO (D-037, § 3). v3.7 drops the overnight gap from the production opening layer (production = `t-sinGap`, D-033),
 adds an overnight-gap check and an extreme-volume check to G-07 (D-032), and adds the two control
 variants of D-034 (`t-R0`, `t-REG-sinGap`, § 5c). v3.6 (RUN-006) kept the v3.4 production model unchanged. It runs on the full sample (D-029) and adds a
 Realized EGARCH with a measurement equation for the range, which forecasts several steps ahead
@@ -68,6 +70,7 @@ early-close day.
 | Severity | Problem |
 |----------|---------|
 | ERROR | Missing session; missing minutes; duplicated timestamps; OHLC inconsistency (`low > min(open, close)` or `high < max(open, close)`); missing or non-positive price; bars on a non-session day |
+| INFO | Overnight gap above ±15 % on a date in `EVENTOS_MERCADO_CONOCIDOS`, a real market event confirmed against the source (`GAP_EVENTO_CONOCIDO`, v3.8, D-037; 2026-11-23). Reported, never cleaned |
 | WARN | Missing session listed in `DQ_SESIONES_CONOCIDAS` (empty since v3.6); bars outside the session hours; zero-range bars (high = low) with volume; isolated prints of the D-017 type (repaired in the next step); **overnight gap** above ±15 % (`GAP_OVERNIGHT`, simple return from the previous NYSE session's last close to the 09:30 open, v3.7); **extreme volume**, a bar above 50 × its session's median volume except 09:30 (`VOLUMEN_EXTREMO`, v3.7) |
 
 Any ERROR stops the notebook unless `DQ_PERMITIR_ERRORES = True`. The per-day table and the list
@@ -76,6 +79,9 @@ from the command line for every ticker in the table (`python scripts/check_data_
 checks up to the last *completed* session, because the database is filled during the day, writes
 `logs/data_quality.log` and `logs/data_quality_<TICKER>.csv`, and exits with code 1 on any ERROR so
 that a scheduled run can raise an alert.
+
+**No check modifies prices (D-037).** Real extreme events stay in the data. The only price repair is
+D-017 below, which acts within the day and never touches an overnight gap (unit test).
 
 **Extreme volumes (D-032).** The vendor writes the day's cumulative volume into some bars (F-019).
 After G-07 those volumes (`volumen_extremo`: > 50 × the session median, 09:30 exempt) are set to
@@ -357,13 +363,16 @@ significantly worse; 1-step Kupiec and cumulative-close guards; runtime at most 
 provisional below 60 test days. The segment was chosen with a synthetic power study before the
 real-data run (`scripts/m04_potencia_regarch.py`, 8 seeds × 60 days): power 4/8 at 25 days and
 7/8 at 60 for 10:00–15:15, 2/8 and 4/8 for 12:00–13:00 alone, 0/8 for the 09:30 origin.
+D-028 is read as an adoption rule only (D-036): it decides whether `t-REG` forecasts better, not
+why, because on a DGP with no range term in the variance it also "wins" (F-018 addendum). The
+oracle diagnostic of D-036 (`scripts/d035_d036_alineado.py`) compares it with the true parameters.
 
 **Synthetic gate (G-04, blocking since v3.5, D-024).** Before any real-data walk-forward, the
 same code runs on synthetic bars with the real calendar:
 
 | Run | Data-generating process | Fit | Passes if |
 |-----|-------------------------|-----|-----------|
-| GATE-t, GATE-FHS | Zero-mean EGARCH-t (ν = 6) from `arch`'s simulator, opening layer A = 1.5, B = 0.25, C = 1, gaps 2 %·t(3) | `t`, `FHS` | 1-step and cumulative close/high/low KS p > 0.05 (Holm) |
+| GATE-t, GATE-FHS | Zero-mean EGARCH-t (ν = 6), opening layer A = 1.5, B = 0.25, C = 1, gaps 2 %·t(3). Since v3.8 (D-035) drawn bar by bar with the opening factor **inside** the variance recursion, as the filter and the simulator see it (`generar_sintetico_produccion`); up to RUN-006 from `arch`'s simulator with the factor applied afterwards (`GATE_DGP_ALINEADO = False`) | `t`, `FHS` | 1-step and cumulative close/high/low KS p > 0.05 (Holm) |
 | DIAG-sinGap | same | `t` without the gap | diagnostic only |
 | GATE-PK | EGARCH-X-t with the Parkinson range (`generar_sintetico_x`, bar by bar through the bridge), (ω, α, γ, β, δ) = (−0.028, 0.02, −0.01, 0.983, 0.13), ν = 10: the medians of the real training fits | `t-PK` | 1-step KS p > 0.05 (all, opening) and median δ̂ within 0.5–1.5 × 0.13 |
 | NULL-PK | the GATE-t data (no range effect) | `t-PK` | 1-step KS p > 0.05 and \|t_δ\| > 1.96 in ≤ 20 % of the windows |
@@ -406,17 +415,32 @@ Each run writes to `results/RUN-xxx/`:
   (v3.7: `linea_base_vs_run-006.csv`);
 - D-034 (v3.7): `m04full_dm_d034.csv`; the size and power study of `scripts/d034_controles.py`
   writes `d034_tamano*.csv`, `d034_potencia_r0*.csv` and `d034_real*.csv`;
-- `run_info.txt`: SHA-256 of the code cells and `src/data_quality.py`, data range, variants,
+- `run_info.txt`: SHA-256 of the code cells and `src/data_quality.py` (from v3.8: all of `src/*.py`), data range, variants,
   walk-forward times and the pass/fail criteria. RUN-005 checked that its production tables equal
   RUN-004's (D-025); RUN-006 checks that its test days before the back-fill reproduce RUN-005's
   per-day fits (D-029). From v3.7 the test days whose data equal RUN-006's (dates before
   `REPRO_HASTA`) must reproduce RUN-006's per-day fits exactly.
 
-The pure functions live in one notebook cell tagged `lib`; the data-quality check lives in
-`src/data_quality.py` (the first module of G-01). `tests/` checks both without a database:
+**Code layout (G-01, v3.8, D-038).** The library lives in `src/`; the notebook keeps the configuration,
+the orchestration, the tables and the figures.
+
+| Module | Contents |
+|--------|----------|
+| `src/data.py` | `cargar_barras` (PostgreSQL, `.env`), `preparar_barras` (session hours, extreme volumes, D-017 repair), returns without gaps, overnight gap, opening covariate, Parkinson ranges |
+| `src/data_quality.py` | G-07 (§ 3) and the NYSE calendar |
+| `src/models.py` | arch EGARCH/GARCH wrappers, the opening layer, the EGARCH-X, the Realized EGARCH |
+| `src/simulate.py` | innovations, the path simulators (D-013, D-028) and the Brownian bridge |
+| `src/evaluate.py` | PIT, Kupiec, Christoffersen, KS with Holm, 1-step and multi-step log scores, Diebold-Mariano, per-day differences |
+| `src/synthetic.py` | the gate's generators |
+| `src/walkforward.py` | `walk_forward` |
+| `src/lib.py` | re-exports everything: `from src.lib import *` in the notebook, `vars(src.lib)` in tests and scripts |
+
+The functions were moved, not rewritten: their bytecode, constants and defaults equal those of the
+former lib cell, and `scripts/reproducir_run006.py` recomputes every library output of RUN-006 and
+compares the files byte for byte. `tests/` checks the library without a database:
 `python -m pytest tests -q`.
 
-## 12. Configuration reference (v3.7)
+## 12. Configuration reference (v3.8)
 
 | Constant | Value | Meaning |
 |----------|-------|---------|
@@ -440,6 +464,7 @@ The pure functions live in one notebook cell tagged `lib`; the data-quality chec
 | `DQ_PERMITIR_ERRORES` | `False` | Continue despite data-quality errors |
 | `DQ_UMBRAL_GAP_PCT`, `DQ_FACTOR_VOLUMEN` | 15.0, 50.0 | G-07 overnight-gap threshold (%) and extreme-volume factor (D-032) |
 | `PERMITIR_GATE_FALLIDO` | `False` | Continue despite a failed synthetic gate |
+| `GATE_DGP_ALINEADO` | `True` | Gate production DGP with the opening factor inside the variance recursion (D-035); `False` reproduces RUN-006's gate |
 | `VARIANTES_1STEP` | `t-PK`, `t-E0` | M-04 base variants (1-step only) |
 | `ORIGENES_APERTURA`, `ORIGENES_INTRADIA` | [0]; 30, 45, …, 345 | Origin sets of the D-028 rule |
 | `COSTO_MAX_D028` | 2.0 | Maximum runtime of `t-REG` relative to `t` |

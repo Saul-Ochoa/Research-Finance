@@ -90,7 +90,8 @@ def main(argv=None) -> int:
                                         sesiones_conocidas=SESIONES_CONOCIDAS.get(tk, ()))
         por_dia.to_csv(out / f"data_quality_{tk}.csv")
         for r in inc.itertuples():
-            (log.error if r.severidad == "ERROR" else log.warning)("%s %s %s: %s", tk, r.fecha, r.codigo, r.detalle)
+            nivel = {"ERROR": log.error, "WARN": log.warning}.get(r.severidad, log.info)
+            nivel("%s %s %s: %s", tk, r.fecha, r.codigo, r.detalle)
         n_e = int((inc["severidad"] == "ERROR").sum())
         n_err += n_e
         log.info(resumen_texto(tk, por_dia, inc.iloc[0:0]))

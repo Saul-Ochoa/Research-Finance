@@ -10,15 +10,14 @@ on the first 25 test days (the RUN-006 sample size) and on all 60, for each cand
     python scripts/m04_potencia_regarch.py --seeds 501 502 503 504 505 506 507 508 --workdir <dir>
     python scripts/m04_potencia_regarch.py --resumir --workdir <dir> --out results/RUN-006
 
-The lib is read from the notebook's cell tagged 'lib' (or from PIT_LIB_FILE). Each seed takes about
+The library is imported from src/ (src.lib, G-01). Each seed takes about
 15 minutes on one core; run several processes with different seeds in parallel.
 """
 import argparse
-import os
+import sys
 import warnings
 from pathlib import Path
 
-import nbformat
 import numpy as np
 import pandas as pd
 
@@ -36,15 +35,10 @@ SEGMENTOS = {"apertura (o = 0)": [0],
 
 
 def cargar_lib():
-    alt = os.environ.get("PIT_LIB_FILE")
-    if alt:
-        src = Path(alt).read_text(encoding="utf-8")
-    else:
-        nb = nbformat.read(ROOT / "notebooks" / "modelo1.ipynb", as_version=4)
-        src = next(c.source for c in nb.cells if c.cell_type == "code" and "lib" in c.metadata.get("tags", []))
-    ns: dict = {}
-    exec(compile(src, "modelo1.ipynb[lib]", "exec"), ns)
-    return ns
+    """The library namespace (src.lib since G-01, v3.8) as a dict."""
+    sys.path.insert(0, str(ROOT))
+    import src.lib as L
+    return vars(L)
 
 
 def correr(seed, lib, workdir):

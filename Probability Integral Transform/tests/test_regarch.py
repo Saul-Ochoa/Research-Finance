@@ -4,35 +4,16 @@ multi-step log score.
 
 Run from the project root:  python -m pytest tests -q
 """
-import os
-from pathlib import Path
 
-import nbformat
 import numpy as np
 import pandas as pd
 import pytest
 from scipy import stats
 
-NOTEBOOK = Path(__file__).resolve().parents[1] / "notebooks" / "modelo1.ipynb"
 TZ = "America/New_York"
 PAR = np.array([-0.070, 0.128, -0.006, 0.987, 0.16, -0.81, 1.0, 0.99, 0.56, 0.49])   # D-028 gate DGP
 NU = 8.4
 APERTURA = dict(A=1.5, B=0.25, C=1.0, n_open=30)
-
-
-@pytest.fixture(scope="module")
-def lib():
-    alt = os.environ.get("PIT_LIB_FILE")
-    if alt:
-        src = [Path(alt).read_text(encoding="utf-8")]
-    else:
-        nb = nbformat.read(NOTEBOOK, as_version=4)
-        src = [c.source for c in nb.cells
-               if c.cell_type == "code" and "lib" in c.metadata.get("tags", [])]
-    assert len(src) == 1, "expected exactly one code cell tagged 'lib'"
-    ns: dict = {}
-    exec(compile(src[0], f"{NOTEBOOK.name}[lib]", "exec"), ns)
-    return ns
 
 
 def _calendario(dias, cortos=()):

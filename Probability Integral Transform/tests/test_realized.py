@@ -3,32 +3,13 @@ own EGARCH-X filter and MLE, the log score and the Diebold-Mariano test.
 
 Run from the project root:  python -m pytest tests -q
 """
-import os
 import warnings
-from pathlib import Path
 
-import nbformat
 import numpy as np
 import pandas as pd
 import pytest
 from scipy import stats
 
-NOTEBOOK = Path(__file__).resolve().parents[1] / "notebooks" / "modelo1.ipynb"
-
-
-@pytest.fixture(scope="module")
-def lib():
-    alt = os.environ.get("PIT_LIB_FILE")          # desarrollo: ejecutar un .py en lugar del notebook
-    if alt:
-        src = [Path(alt).read_text(encoding="utf-8")]
-    else:
-        nb = nbformat.read(NOTEBOOK, as_version=4)
-        src = [c.source for c in nb.cells
-               if c.cell_type == "code" and "lib" in c.metadata.get("tags", [])]
-    assert len(src) == 1, "expected exactly one code cell tagged 'lib'"
-    ns: dict = {}
-    exec(compile(src[0], f"{NOTEBOOK.name}[lib]", "exec"), ns)
-    return ns
 
 
 @pytest.fixture(scope="module")

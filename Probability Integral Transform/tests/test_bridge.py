@@ -1,29 +1,14 @@
 """Unit tests for the Brownian-bridge OHLC simulator in notebooks/modelo1.ipynb.
 
-The functions live in the notebook cell tagged ``lib`` (the refactor to ``src/`` is G-01, out
-of scope for Phase 0). This module executes that cell, which has no data access, and tests
-``simular_ohlc``.
+The functions live in ``src/`` since G-01 (v3.8); the ``lib`` fixture is in ``tests/conftest.py``.
+This module tests ``simular_ohlc``.
 
 Run from the project root:  python -m pytest tests -q
 """
-from pathlib import Path
 
-import nbformat
 import numpy as np
 import pytest
 
-NOTEBOOK = Path(__file__).resolve().parents[1] / "notebooks" / "modelo1.ipynb"
-
-
-@pytest.fixture(scope="module")
-def lib():
-    nb = nbformat.read(NOTEBOOK, as_version=4)
-    src = [c.source for c in nb.cells
-           if c.cell_type == "code" and "lib" in c.metadata.get("tags", [])]
-    assert len(src) == 1, "expected exactly one code cell tagged 'lib'"
-    ns: dict = {}
-    exec(compile(src[0], f"{NOTEBOOK.name}[lib]", "exec"), ns)
-    return ns
 
 
 @pytest.fixture(scope="module")

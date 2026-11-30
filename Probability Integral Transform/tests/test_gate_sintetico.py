@@ -8,34 +8,15 @@ without the data: 10 synthetic sessions, 1,000 paths, origins every 60 minutes, 
 
 Run from the project root:  python -m pytest tests -q
 """
-import os
-from pathlib import Path
 
-import nbformat
 import numpy as np
 import pandas as pd
 import pytest
 
-NOTEBOOK = Path(__file__).resolve().parents[1] / "notebooks" / "modelo1.ipynb"
 SPEC_T = {"mean": "Zero", "dist": "t", "innov": "t"}
 CAPA = dict(u_metodo="resid", u_ventana="expanding", x_open="gap", A_max=10.0, C_max=10.0, min_dias_x=5)
 APERTURA = dict(A=1.5, B=0.25, C=1.0, n_open=30)
 P_MIN = 0.01
-
-
-@pytest.fixture(scope="module")
-def lib():
-    alt = os.environ.get("PIT_LIB_FILE")
-    if alt:
-        src = [Path(alt).read_text(encoding="utf-8")]
-    else:
-        nb = nbformat.read(NOTEBOOK, as_version=4)
-        src = [c.source for c in nb.cells
-               if c.cell_type == "code" and "lib" in c.metadata.get("tags", [])]
-    assert len(src) == 1, "expected exactly one code cell tagged 'lib'"
-    ns: dict = {}
-    exec(compile(src[0], f"{NOTEBOOK.name}[lib]", "exec"), ns)
-    return ns
 
 
 @pytest.fixture(scope="module")

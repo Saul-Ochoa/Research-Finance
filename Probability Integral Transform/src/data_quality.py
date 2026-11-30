@@ -24,6 +24,12 @@ WARN   SESION_AUSENTE_CONOCIDA a missing session listed in ``sesiones_conocidas`
                                the 09:30 bar (opening auction). The vendor writes the day's
                                cumulative volume into some bars (F-019); `volumen_extremo` returns
                                the mask so the notebook can set those volumes to NaN
+INFO   GAP_EVENTO_CONOCIDO     a GAP_OVERNIGHT on a date listed in `eventos_conocidos` (default
+                               EVENTOS_MERCADO_CONOCIDOS): a real market event confirmed against the
+                               source (v3.8, D-037). Reported so the analyst sees it; never cleaned
+
+No check modifies the data. Prices are only repaired by the notebook's D-017 rule (isolated prints that
+revert within 2 minutes), which works within the day and never touches an overnight gap.
 """
 from __future__ import annotations
 
@@ -51,8 +57,15 @@ CIERRE_NORMAL = time(16, 0)
 SEVERIDAD = {"SESION_AUSENTE": "ERROR", "BARRAS_FALTANTES": "ERROR", "DUPLICADOS": "ERROR",
              "OHLC_INCONSISTENTE": "ERROR", "PRECIO_INVALIDO": "ERROR", "DIA_NO_HABIL": "ERROR",
              "SESION_AUSENTE_CONOCIDA": "WARN", "FUERA_DE_HORARIO": "WARN", "RANGO_CERO": "WARN",
-             "PRINT_AISLADO": "WARN", "GAP_OVERNIGHT": "WARN", "VOLUMEN_EXTREMO": "WARN"}
+             "PRINT_AISLADO": "WARN", "GAP_OVERNIGHT": "WARN", "VOLUMEN_EXTREMO": "WARN",
+             "GAP_EVENTO_CONOCIDO": "INFO"}
 UMBRAL_GAP_PCT = 15.0          # D-032: user's threshold on the simple overnight return
+# D-037: overnight moves confirmed as real market events against the source. They stay in the data;
+# G-07 reports them as INFO instead of WARN. Add an entry only after checking the source.
+EVENTOS_MERCADO_CONOCIDOS = {
+    date(2026, 11, 23): "market-wide gap-up after the 11-19/20 sell-off; NVDA: return of Jensen Huang "
+                        "as CEO (confirmed against the source by the user, 2026-11-30, F-019)",
+}
 FACTOR_VOLUMEN = 50.0          # D-032: × the session's median bar volume
 
 
@@ -152,7 +165,8 @@ def gaps_overnight(df: pd.DataFrame) -> pd.Series:
 
 def chequear_calidad(df: pd.DataFrame, desde=None, hasta=None, sesiones_conocidas=(),
                      umbral_tick_pct: float = 5.0, ventana_tick: int = 2,
-                     umbral_gap_pct: float = UMBRAL_GAP_PCT, factor_volumen: float = FACTOR_VOLUMEN):
+                     umbral_gap_pct: float = UMBRAL_GAP_PCT, factor_volumen: float = FACTOR_VOLUMEN,
+                     eventos_conocidos=None):
     """Data-quality check of 1-minute regular-session bars.
 
     df: index = bar start time (tz-aware, converted to New York), columns open/high/low/close and
@@ -179,6 +193,8 @@ def chequear_calidad(df: pd.DataFrame, desde=None, hasta=None, sesiones_conocida
     if desde is None:
         raise ValueError("empty frame and no date range given")
     conocidas = {_fecha(d) for d in sesiones_conocidas}
+    eventos = {_fecha(k): v for k, v in (EVENTOS_MERCADO_CONOCIDOS if eventos_conocidos is None
+                                          else eventos_conocidos).items()}
     cal = sesiones_nyse(desde, hasta)
     gap = gaps_overnight(df[fechas <= hasta]) if len(df) else pd.Series(dtype=float)  # the day before `desde` counts
     en_rango = (fechas >= desde) & (fechas <= hasta)
@@ -250,8 +266,12 @@ def chequear_calidad(df: pd.DataFrame, desde=None, hasta=None, sesiones_conocida
             anota(d, "PRINT_AISLADO", fila["prints_aislados"], "at "
                   + ", ".join(t.strftime("%H:%M") for t in t_d[prints[sel]][:5]))
         if np.isfinite(fila["gap_overnight_pct"]) and abs(fila["gap_overnight_pct"]) > umbral_gap_pct:
-            anota(d, "GAP_OVERNIGHT", 1, f"overnight return {fila['gap_overnight_pct']:+.2f} % "
-                  f"(|gap| > {umbral_gap_pct:g} %): check splits, bad closing prints and the source")
+            if d in eventos:
+                anota(d, "GAP_EVENTO_CONOCIDO", 1, f"overnight return {fila['gap_overnight_pct']:+.2f} % "
+                      f"(|gap| > {umbral_gap_pct:g} %): known market event, kept as is: {eventos[d]}")
+            else:
+                anota(d, "GAP_OVERNIGHT", 1, f"overnight return {fila['gap_overnight_pct']:+.2f} % "
+                      f"(|gap| > {umbral_gap_pct:g} %): check splits, bad closing prints and the source")
         if fila["volumen_extremo"]:
             v_d = df["volume"].to_numpy(float)[sel][vext[sel]]
             anota(d, "VOLUMEN_EXTREMO", fila["volumen_extremo"],
