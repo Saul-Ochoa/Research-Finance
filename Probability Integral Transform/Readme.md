@@ -6,20 +6,21 @@ project builds Monte Carlo OHLC forecasts with an EGARCH model, an intraday open
 Brownian bridge. It then evaluates them with the **Probability Integral Transform (PIT)**: if a
 forecast density is correct, `u = F̂(realized)` is i.i.d. Uniform(0,1).
 
-## Status (2026-11-30, v3.7; last run RUN-006)
+## Status (2026-11-30, v3.8; last run RUN-006)
 
 | Component | State |
 |-----------|-------|
 | Data loading (PostgreSQL, regular session, NY time) + isolated bad-tick repair | ✅ (D-017) |
-| **Automatic data-quality check**: NYSE calendar, 390 bars per session (210 on early closes), duplicates, OHLC, zero-range bars; stops the notebook on errors; CLI for all tickers | ✅ (G-07, D-022); since v3.7 also overnight gaps > 15 % and extreme volumes, which the vendor fills with the day's cumulative volume (D-032, F-019) |
+| **Automatic data-quality check**: NYSE calendar, 390 bars per session (210 on early closes), duplicates, OHLC, zero-range bars; stops the notebook on errors; CLI for all tickers | ✅ (G-07, D-022); since v3.7 also overnight gaps > 15 % and extreme volumes, which the vendor fills with the day's cumulative volume (D-032, F-019); since v3.8 known market events are reported as INFO and never corrected (D-037) |
 | EGARCH/GARCH fit, zero mean, Student-t / FHS / Normal innovations | ✅ (D-011, D-014) |
 | Opening layer: parametric decay (A, B), expanding window | ✅ (D-016). The overnight gap (M-03) never helped and was **dropped from production** in v3.7 (D-033) |
 | Monte Carlo OHLC via Brownian bridge, own path simulator | ✅ (D-013); bridge bias at h = 1 remains (R-06) |
 | Walk-forward: full sample, 25 test days, cumulative (17,640 obs per variant) and 1-step rolling origins (9,545 obs) | ✅ |
 | Tests: Kupiec, Christoffersen, KS with Holm correction; 1-step and **multi-step** log score + Diebold-Mariano | ✅ |
-| **Synthetic gate (G-04), blocking**: the notebook stops before real data if it fails | ✅ (D-024, D-030) |
-| **Realized volatility (M-04)**: EGARCH-X with the Parkinson range (1-step) and **Realized EGARCH** with a measurement equation for the range (1-step and multi-step), with engine and size controls | ✅ exploratory (D-023, D-028, D-034; F-015, F-017, F-018) |
-| Unit tests (`tests/`, 42, including reduced synthetic gates) | ✅ |
+| **Synthetic gate (G-04), blocking**: the notebook stops before real data if it fails | ✅ (D-024, D-030). Its opening check is oversized (19–29 % rejections at 25 days); the aligned generator (D-035) was not adopted, and a gate design is to be decided before the 60-day run (L-017, F-020) |
+| **Realized volatility (M-04)**: EGARCH-X with the Parkinson range (1-step) and **Realized EGARCH** with a measurement equation for the range (1-step and multi-step), with engine, size and oracle controls | ✅ exploratory (D-023, D-028, D-034, D-036; F-015, F-017, F-018, F-020) |
+| **Library in `src/` (G-01)**: the notebook only configures, orchestrates and plots; reproduces RUN-006 byte for byte | ✅ (D-038, F-020 a) |
+| Unit tests (`tests/`, 44, including reduced synthetic gates) | ✅ |
 | CRPS, pinball, benchmarks beyond constant σ, Berkowitz | *(planned)* |
 
 **Bottom line.**
@@ -39,9 +40,13 @@ forecast density is correct, `u = F̂(realized)` is i.i.d. Uniform(0,1).
   The cause is the measurement equation, not the engine. The gains are out of sample, so this is
   not cheating: with parameters estimated on 2 days, the bar's range still measures the current
   volatility. But a pass at 60 days would show a better forecast, not a range channel.
+- **The range's gain is estimation-error correction, at least on synthetic data (F-020 d).**
+  Against the model with the true parameters, the Realized EGARCH wins in 0 of 8 seeds; it
+  recovers about two thirds of what estimating on 2 days costs. D-028 is read as an adoption rule
+  only (D-036, L-018).
 - **Production is the zero-mean EGARCH-t with the expanding opening layer, without the gap**
   (D-033). Model search is paused until 60 test days (about 2027-01-20). Before that run the
-  synthetic gate's opening check needs a decision (L-017).
+  synthetic gate's opening check needs a decision (L-017, F-020 e–f).
 
 ## Method in one paragraph
 
@@ -69,18 +74,19 @@ bars pass a data-quality check, and the whole pipeline must pass a synthetic gat
 
 Details: [docs/results.md](docs/results.md) (F-017, F-018 and its addendum) and `results/RUN-006/`.
 The sample month contains extreme sessions. On 2026-11-23, after a two-day fall, every ticker in
-the database gapped up (SPY +4.8 %, NVDA +32.8 %, F-019); the source is being checked (L-015).
+the database gapped up (SPY +4.8 %, NVDA +32.8 %, F-019). It is real: Jensen Huang's return as CEO; the data stay as
+they are and G-07 reports it as a known event (D-037).
 
 ## Documentation
 
 | File | Contents |
 |------|----------|
-| [docs/methodology.md](docs/methodology.md) | What the notebook does (v3.7), step by step |
+| [docs/methodology.md](docs/methodology.md) | What the notebook does (v3.8), step by step |
 | [docs/model_review.md](docs/model_review.md) | Defects R-01…R-15 of the original notebook, with evidence and fixes |
 | [docs/improvement_roadmap.md](docs/improvement_roadmap.md) | Prioritized improvements, what is done, references |
-| [docs/results.md](docs/results.md) | Run log and findings F-001…F-019 |
-| [docs/decisions.md](docs/decisions.md) | Design decisions D-001…D-034 (append-only) |
-| [docs/limitations.md](docs/limitations.md) | What the study cannot claim, L-001…L-017 |
+| [docs/results.md](docs/results.md) | Run log and findings F-001…F-020 |
+| [docs/decisions.md](docs/decisions.md) | Design decisions D-001…D-038 (append-only) |
+| [docs/limitations.md](docs/limitations.md) | What the study cannot claim, L-001…L-019 |
 
 ## Repository layout
 
@@ -90,19 +96,31 @@ Probability Integral Transform/
 ├── .gitignore                  # blocks .env, keys, raw data, logs/; re-includes results/ tables and figures
 ├── .env                        # DB credentials (git-ignored, never commit)
 ├── notebooks/
-│   ├── modelo1.ipynb           # v3.7: config, library cell (tag "lib"), gate, runs, tables, figures
+│   ├── modelo1.ipynb           # v3.8: config, orchestration, gate, runs, tables, figures (code in src/)
 │   └── archive/                # v3.1 … v3.6 as they were run
 ├── src/
+│   ├── lib.py                  # re-exports the modules below (what the notebook, tests and scripts import)
+│   ├── data.py                 # loading, session filter, extreme volumes, D-017 repair, gaps, ranges
+│   ├── models.py               # EGARCH/GARCH fits, opening layer, EGARCH-X, Realized EGARCH
+│   ├── simulate.py             # path simulators and the Brownian bridge
+│   ├── evaluate.py             # PIT, Kupiec, Christoffersen, KS-Holm, log scores, Diebold-Mariano
+│   ├── synthetic.py            # gate data generators
+│   ├── walkforward.py          # walk-forward driver
 │   └── data_quality.py         # G-07: NYSE calendar and per-session checks (pure functions)
 ├── scripts/
 │   ├── check_data_quality.py   # G-07 CLI: all tickers, log + per-day CSV, exit code 1 on errors
 │   ├── m04_potencia_regarch.py # synthetic power study of the D-028 rule (multi-seed)
 │   ├── d034_controles.py       # D-034: size study, t-R0 control, real-data controls (parallel jobs)
+│   ├── reproducir_run006.py    # G-01 acceptance: recompute RUN-006 and compare byte for byte
+│   ├── d035_d036_alineado.py   # D-035 aligned gate DGP and D-036 oracle diagnostic
+│   ├── d035_investigacion.py   # post-hoc: opening-KS size of both gate DGPs over 21 seeds
 │   ├── m04_sensibilidad_run005.py  # post-hoc robustness of F-015
 │   └── ablation_run003.py      # zero-mean ablation of RUN-003
 ├── results/
 │   ├── RUN-002/ … RUN-006/     # CSV tables and PNG figures cited by docs/results.md
-│   └── DQ-2026-11-30/          # G-07 gap and volume summary, 11 tickers (F-019)
+│   ├── DQ-2026-11-30/          # G-07 gap and volume summary, 11 tickers (F-019)
+│   ├── G01-reproduccion/       # 72-file byte comparison with RUN-006 (F-020 a)
+│   └── D035-D036/              # aligned gate DGP, oracle diagnostic, investigation (F-020 c–f)
 ├── tests/                      # pytest: bridge, simulators, opening layer, data quality, M-04, Realized EGARCH, synthetic gates
 └── docs/
 ```
@@ -117,7 +135,7 @@ volume`).
 
 ```
 python scripts/check_data_quality.py          # data-quality check, every ticker, up to the last completed session
-python -m pytest tests -q                     # 42 unit tests incl. reduced synthetic gates, no database
+python -m pytest tests -q                     # 44 unit tests incl. reduced synthetic gates, no database
 ```
 
 Then run `notebooks/modelo1.ipynb` (about 2.5 hours on one core: the synthetic gate and eight full

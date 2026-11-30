@@ -1289,3 +1289,130 @@ In NVDA:
 - Every NVDA session now carries a WARN for its extreme volumes. Errors are unchanged: 0 for NVDA;
   SPY and ORCL keep the 14 missing minutes of 2026-11-27 (F-014).
 - L-015 is updated: the gap is flagged by G-07 now, and it is market-wide.
+
+
+## v3.8 — G-01 refactor, aligned gate DGP, oracle diagnostic (2026-11-30)
+
+| Item | Setting |
+|------|---------|
+| Code | The notebook's lib cell moved to `src/` (D-038): `data`, `models`, `simulate`, `evaluate`, `synthetic`, `walkforward`, re-exported by `src.lib`. The notebook keeps configuration, orchestration, tables and figures |
+| Tests | `python -m pytest tests -q` → 44 passed (shared `lib` fixture in `tests/conftest.py`, importing `src.lib`) |
+| New checks | G-07 known market events (D-037); gate production DGP with the opening factor inside the recursion (D-035); oracle diagnostic (D-036) |
+
+### F-020 — The refactor reproduces RUN-006 byte for byte; the aligned gate DGP and the oracle
+
+**a) G-01 reproduces RUN-006 exactly** (`results/G01-reproduccion/reproduccion_run006.csv`).
+- **The code was moved, not rewritten.** For every function of the former lib cell, the bytecode,
+  the constants (nested code objects included), the names and the default arguments equal those of
+  the `src/` version. The module-level constants and arrays are equal too.
+- **The outputs are identical.** `scripts/reproducir_run006.py` recomputed every library output
+  of RUN-006 with RUN-006's configuration: same data, seeds, 10,000 paths and 20 bridge sub-steps.
+  It wrote each table with the notebook's own `to_csv` call. **72 of 72 files are byte-identical**
+  to `results/RUN-006/`:
+  - the 6 multi-step variants: close, high, low, benchmark, 1-step and 1-step-benchmark tables,
+    and the per-day logs;
+  - the 2 one-step M-04 variants;
+  - the three DM tables (D-023, D-028 multi-step, 1-step);
+  - the 9 gate runs.
+- **The data loader is shared.** The script loaded the data through the new `cargar_barras` /
+  `preparar_barras`, so the result also covers the loader that the notebook now uses.
+
+**b) G-07: known market events** (D-037). The user checked the source: NVDA's +32.8 % gap of
+2026-11-23 was the market's reaction to Jensen Huang's return as CEO, a real event. G-07 now
+reports it as `GAP_EVENTO_CONOCIDO` (INFO), and the data stay as they are. Two unit tests pin
+that no check modifies prices: G-07 leaves the frame untouched, and the D-017 repair leaves a
++33 % overnight gap alone. L-015 is closed.
+
+**c) D-035: the aligned gate DGP** (`results/D035-D036/d035_*.csv`; 8 seeds × 62 sessions, run after
+the pre-registration commit `e1ca841`). The production DGP now feeds the opening shock `f·η` into
+the variance recursion, as the filter and the simulator do.
+
+| Variant | Opening 1-step KS p < 0.05 | Median opening KS p | Median opening hit rate | 1-step KS (all) p < 0.05 | Close KS min Holm < 0.05 |
+|---------|---------------------------|---------------------|-------------------------|--------------------------|--------------------------|
+| `t` | **1 / 8** | 0.28 | 6.0 % | 0 / 8 | 1 / 8 |
+| `t-oracle` | 1 / 8 | 0.48 | 5.8 % | 0 / 8 | 1 / 8 |
+| `t-REG` | 1 / 8 | 0.28 | 6.2 % | 0 / 8 | 1 / 8 |
+| `t-R0` | 1 / 8 | 0.22 | 6.2 % | 0 / 8 | 0 / 8 |
+
+The old DGP gave 5 of 8 rejections, a median p of 0.013 and opening hit rates around 3.9 %
+(F-018 addendum b). **Acceptance criterion (1) of D-035 is met** (1 of 8, at most 1 allowed). The
+remaining rejection is the same seed (604) for every variant, the true-parameter model included,
+so it is a property of that draw.
+
+The opening hit rate moves from slight over-coverage (3.9 %) to slight under-coverage (about
+6 %). The oracle shows it too (5.8 %), so it comes from the estimated opening layer, not from
+the EGARCH. Criterion (2), the notebook's 25-day gate, is in e).
+
+**d) D-036: the oracle diagnostic** (`d036_oraculo.csv`; same runs; positive = mean > 0 and p < 0.05;
+60 test days)
+
+| Comparison | 1-step, all minutes: positive / mean | Multi-step 10:00–15:15: positive / mean |
+|------------|--------------------------------------|-----------------------------------------|
+| `t-oracle` − `t` (cost of estimating the parameters) | **8 / 8**, +0.0062 | 6 / 8, +0.0085 |
+| `t-REG` − `t` | 8 / 8, +0.0040 | 5 / 8, +0.0052 |
+| `t-REG` − `t-R0` | 7 / 8, +0.0039 | 4 / 8, +0.0067 |
+| `t-R0` − `t` (engine) | 2 / 8, +0.0000 | 0 / 8, −0.0015 |
+| **`t-REG` − `t-oracle`** | **0 / 8**, −0.0022 | **0 / 8**, −0.0033 |
+
+**By the reading fixed in D-036**, `t-REG` never beats the model with the true parameters (0 of 8
+seeds, both tests; the mean is negative and at 1 step the median p is 0.0005 in the oracle's
+favour). On a DGP with no range term in the variance, the range's gain is no more than the
+correction of parameter-estimation error. This confirms the hypothesis of the F-018 addendum (e).
+
+At 1 step, estimating the parameters on 2 days costs 0.0062 log-points per minute against the
+truth. The range recovers about two thirds of that (0.0040); the engine alone recovers nothing.
+
+What this means for the real data: there the true parameters are unknown and estimation error
+is real, so the same mechanism is a genuine forecast improvement there too. That is exactly what
+the D-028 adoption rule measures (D-036). These diagnostics cannot tell whether the range carries
+information beyond that correction on real data (L-018).
+
+**e) D-035 criterion (2) fails: the aligned DGP is not adopted.** The full v3.8 notebook, run with
+`GATE_DGP_ALINEADO = True` (output to the git-ignored `results/DRY/`), stopped at the blocking gate
+(D-024). The only failing check was GATE-FHS, opening 1-step KS **p = 0.033**. Every other check
+passed: GATE-t opening 0.11, NULL-REG opening 0.055, NULL-PK 0.089.
+
+As pre-registered, the change is not adopted: the notebook keeps `GATE_DGP_ALINEADO = False`, the
+RUN-006 DGP. The cause was investigated:
+
+**f) Investigation** (post-hoc, after the failure; `scripts/d035_investigacion.py`,
+`results/D035-D036/d035_investigacion*.csv`). The gate's 1-step check was re-run on the RUN-006
+calendar (25 test days) for 21 seeds: the notebook's seed 342 and 1001–1020. Both DGPs, `t` and
+FHS. On seed 342 the script reproduces the notebook's values exactly.
+
+| DGP | Variant | Opening KS p < 0.05 | Median opening KS p | All-minutes KS p < 0.05 | Mean opening hit rate (lower / upper tail) |
+|-----|---------|---------------------|---------------------|-------------------------|--------------------------------------------|
+| RUN-006 (factor outside the recursion) | `t` | **6 / 21** | 0.17 | 1 / 21 | 4.4 % (2.2 / 2.2) |
+| RUN-006 | FHS | **4 / 21** | 0.24 | 0 / 21 | 4.3 % (2.2 / 2.1) |
+| Aligned (D-035) | `t` | 1 / 21 | 0.42 | 3 / 21 | 6.5 % (3.3 / 3.2) |
+| Aligned | FHS | 1 / 21 | 0.40 | 0 / 21 | 6.7 % (3.3 / 3.3) |
+
+1. **The gate's opening check was already oversized with the old DGP at 25 days.** It rejected
+   in 19–29 % of seeds against 5 % nominal. The gates of RUN-004 to RUN-006 passed it on seed 342,
+   which had about a 70 % chance of passing each check. L-017 is worse than thought: the problem
+   is there at 25 days, not only at 60.
+2. **With the aligned DGP the opening KS has its nominal size** (1 of 21 for each variant). The
+   notebook's seed 342 is the one FHS rejection.
+3. **The aligned DGP exposes a small, systematic under-coverage of the estimated opening layer.**
+   The opening hit rate is about 6.5 % at 25 days, about 6 % at 60 days, and 5.8 % with the true
+   EGARCH parameters (c), evenly split between the two tails. Under the old DGP it was hidden: the
+   filter there saw the opening shocks as EGARCH shocks and widened the forecast. On the real
+   data the opening is covered (`t`: 5.33 %, Kupiec p = 0.68, F-017), see L-019.
+
+Whether to re-open D-035 is the user's decision; any revised gate has to be fixed before it is
+run. Picking another seed for the failing check is not an option.
+
+**g) The v3.8 notebook runs end to end on `src/` and reproduces RUN-006** (dry run with
+`GATE_DGP_ALINEADO = False`, output in the git-ignored `results/DRY/`, 1 h 04 min). The first
+attempt stopped at a `NameError`: `from src.lib import *` does not import names that begin with
+an underscore, and the notebook uses `_fila_tests`. The import cell now names it explicitly.
+On the second attempt every acceptance check of the notebook passed, including "Reproduce RUN-006
+on the days with the same data". The notebook's output files were compared with `results/RUN-006/`:
+- **87 of the 93 shared CSV files are byte-identical**, among them both gate tables, so the blocking
+  gate gives exactly RUN-006's result.
+- The other 6 differ only where v3.7–v3.8 added something:
+  - new columns for `t-R0` and `t-REG-sinGap` in `apertura_por_tramo`, `comparacion_F013` and
+    `parametros_capa` (the common columns are equal);
+  - the new G-07 columns and incidents in `calidad_datos` and `calidad_incidencias` (gap,
+    extreme volume, the known event of 2026-11-23 as INFO);
+  - wall-clock time in `m04full_calibracion` (every statistic is equal).

@@ -119,7 +119,7 @@ training windows (5, 10, 20 days), because 2–3 days of 1-minute data is a shor
 
 | ID | Change |
 |----|--------|
-| G-01 | Move the functions to `src/` (`data.py`, `seasonality.py`, `models.py`, `simulate.py`, `evaluate.py`). The notebook only orchestrates and plots |
+| G-01 | Move the functions to `src/` (`data.py`, `seasonality.py`, `models.py`, `simulate.py`, `evaluate.py`). The notebook only orchestrates and plots. **Done in v3.8** (D-038): `src/data.py`, `models.py`, `simulate.py`, `evaluate.py`, `synthetic.py`, `walkforward.py`, re-exported by `src/lib.py`; reproduces RUN-006 byte for byte (72 of 72 files, F-020 a) |
 | G-02 | Put the config in a YAML or dataclass. Record config, git SHA and data range with every result |
 | G-03 | Unit tests: bridge endpoints, exact extreme sampler vs a fine-grid path, Kupiec/Christoffersen against known values, PIT of a correctly specified simulated model ≈ Uniform |
 | G-04 | Synthetic-data check: simulate from a known seasonal GARCH, run the full pipeline, and verify that the PITs are uniform. This proves the evaluation code works before real data are used |
@@ -238,6 +238,33 @@ already does, and the tests import from `src/`.
 
 **4. Volume.** Not used by the model; extreme volumes are set to NaN (D-032). A clean source is
 needed before any use (L-016).
+
+
+## Priorities after v3.8 (set 2026-11-30)
+
+G-01 is done (F-020 a). Model search stays paused; the binding run is the 60-day one.
+
+**1. Decide the gate before the 60-day run (L-017).** The current gate's opening check rejects
+in 19–29 % of synthetic seeds already at 25 days (F-020 f), so the blocking run may stop for a
+reason unrelated to the code. The aligned DGP (D-035) has nominal size but failed its pre-registered
+acceptance on the notebook's single seed and was not adopted. Options, all to be pre-registered as
+a new decision before they are run:
+- *Recommended:* re-open D-035 with a multi-seed opening check, for example the aligned DGP on
+  several fixed seeds with the stop rule stated on the share of rejections. A single seed has
+  about a 5 % false-stop rate per check even at nominal size.
+- Keep the RUN-006 gate and accept its oversize, documenting each stop.
+- Make the gate's opening check non-blocking (report only).
+
+Picking another single seed is not an option.
+
+**2. Watch the opening coverage at 60 days (L-019).** On synthetic data the estimated opening
+layer misses about 6–6.5 % of the time at 95 %. On real data it covers (5.33 %, F-017).
+
+**3. Accumulate to 60 test days** (62 sessions, about 2027-01-20), then run the notebook unchanged
+apart from the gate decision (RUN-007). D-023 and D-028 are read as adoption rules only (D-036,
+L-018).
+
+**4. Remaining engineering:** G-02 (config with the result), G-06 (pinned requirements).
 
 ## Suggested sequence
 

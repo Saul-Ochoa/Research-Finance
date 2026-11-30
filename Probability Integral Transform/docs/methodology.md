@@ -1,8 +1,8 @@
 # Methodology — `modelo1.ipynb` (v3.8)
 
 This document describes **what the notebook does in v3.8** (2026-11-30; next run RUN-007), step by step.
-v3.8 moves the library to `src/` without changing it (G-01, D-038; layout in § 11), aligns the
-gate's production DGP with the pipeline (D-035, § 10) and reports confirmed market events in G-07
+v3.8 moves the library to `src/` without changing it (G-01, D-038; layout in § 11), tests an
+aligned gate DGP that was not adopted (D-035, § 10) and reports confirmed market events in G-07
 as INFO (D-037, § 3). v3.7 drops the overnight gap from the production opening layer (production = `t-sinGap`, D-033),
 adds an overnight-gap check and an extreme-volume check to G-07 (D-032), and adds the two control
 variants of D-034 (`t-R0`, `t-REG-sinGap`, § 5c). v3.6 (RUN-006) kept the v3.4 production model unchanged. It runs on the full sample (D-029) and adds a
@@ -372,7 +372,7 @@ same code runs on synthetic bars with the real calendar:
 
 | Run | Data-generating process | Fit | Passes if |
 |-----|-------------------------|-----|-----------|
-| GATE-t, GATE-FHS | Zero-mean EGARCH-t (ν = 6), opening layer A = 1.5, B = 0.25, C = 1, gaps 2 %·t(3). Since v3.8 (D-035) drawn bar by bar with the opening factor **inside** the variance recursion, as the filter and the simulator see it (`generar_sintetico_produccion`); up to RUN-006 from `arch`'s simulator with the factor applied afterwards (`GATE_DGP_ALINEADO = False`) | `t`, `FHS` | 1-step and cumulative close/high/low KS p > 0.05 (Holm) |
+| GATE-t, GATE-FHS | Zero-mean EGARCH-t (ν = 6), opening layer A = 1.5, B = 0.25, C = 1, gaps 2 %·t(3). Drawn by `arch`'s simulator with the opening factor applied afterwards, outside the variance recursion. An aligned alternative, the factor inside the recursion as the filter and the simulator see it (`generar_sintetico_produccion`, `GATE_DGP_ALINEADO = True`), failed its acceptance in v3.8 and is not adopted (D-035, F-020 e). The opening KS of this check is oversized: it rejects in 19–29 % of seeds at 25 days (L-017) | `t`, `FHS` | 1-step and cumulative close/high/low KS p > 0.05 (Holm) |
 | DIAG-sinGap | same | `t` without the gap | diagnostic only |
 | GATE-PK | EGARCH-X-t with the Parkinson range (`generar_sintetico_x`, bar by bar through the bridge), (ω, α, γ, β, δ) = (−0.028, 0.02, −0.01, 0.983, 0.13), ν = 10: the medians of the real training fits | `t-PK` | 1-step KS p > 0.05 (all, opening) and median δ̂ within 0.5–1.5 × 0.13 |
 | NULL-PK | the GATE-t data (no range effect) | `t-PK` | 1-step KS p > 0.05 and \|t_δ\| > 1.96 in ≤ 20 % of the windows |
@@ -464,7 +464,7 @@ compares the files byte for byte. `tests/` checks the library without a database
 | `DQ_PERMITIR_ERRORES` | `False` | Continue despite data-quality errors |
 | `DQ_UMBRAL_GAP_PCT`, `DQ_FACTOR_VOLUMEN` | 15.0, 50.0 | G-07 overnight-gap threshold (%) and extreme-volume factor (D-032) |
 | `PERMITIR_GATE_FALLIDO` | `False` | Continue despite a failed synthetic gate |
-| `GATE_DGP_ALINEADO` | `True` | Gate production DGP with the opening factor inside the variance recursion (D-035); `False` reproduces RUN-006's gate |
+| `GATE_DGP_ALINEADO` | `False` | `True` = the aligned gate DGP of D-035 (not adopted, F-020 e); `False` = the RUN-006 DGP |
 | `VARIANTES_1STEP` | `t-PK`, `t-E0` | M-04 base variants (1-step only) |
 | `ORIGENES_APERTURA`, `ORIGENES_INTRADIA` | [0]; 30, 45, …, 345 | Origin sets of the D-028 rule |
 | `COSTO_MAX_D028` | 2.0 | Maximum runtime of `t-REG` relative to `t` |

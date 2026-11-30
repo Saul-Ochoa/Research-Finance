@@ -1,0 +1,5 @@
+variante,rechazos_ks_apertura,ks_p_apertura_mediana,hit_apertura_mediana,rechazos_ks_todas,rechazos_ks_close,garch_fallback_medio,semillas
+t,1,0.2800032959534727,0.06,0,1,14.5,8
+t-R0,1,0.2195194806745876,0.06194444444444445,0,0,0.0,8
+t-REG,1,0.27525186393492307,0.06166666666666667,0,1,0.0,8
+t-oracle,1,0.48112286749849503,0.057499999999999996,0,1,0.0,8

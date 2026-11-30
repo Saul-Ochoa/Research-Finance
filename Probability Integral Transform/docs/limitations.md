@@ -114,3 +114,27 @@ Unchanged, the binding run would probably stop at the gate because of how the te
 generated, not because of a pipeline error. Any fix changes the gate, so it has to be decided and
 pre-registered before that run (D-024, D-030). Two options: align the generator's opening with
 D-013, or make the gate's opening KS informative.
+
+**L-015 closed (2026-11-30).** The source confirms the 2026-11-23 move as a real market event
+(the return of Jensen Huang as CEO). It stays in the data and G-07 reports it as INFO (D-037).
+
+**L-017 follow-up (2026-11-30): still open, and worse than described.** The aligned gate DGP of
+D-035 failed its acceptance criterion (2) and was not adopted (F-020 e). The investigation
+(F-020 f) shows that the current gate's opening KS rejects in 19–29 % of seeds already at 25 test
+days, not only at 60. Each blocking run therefore has a sizeable chance of stopping for a reason
+unrelated to the code, and a pass says less than it seems. A gate design has to be decided and
+pre-registered before the 60-day run.
+
+**L-018 — On real data the share of the range's gain that goes beyond correcting estimation
+error is not identified.** The oracle diagnostic (D-036) shows that on a DGP with no range term
+the Realized EGARCH's gain is at most the correction of parameter-estimation error. On real data
+there is no oracle. Of the real 1-step gain over `t-R0` (+0.0117 per minute, about 2.7 times the
+synthetic gain), it is unknown how much is that correction and how much is other information.
+D-028 decides adoption only (D-036).
+
+**L-019 — The estimated opening layer under-covers slightly when the data follow the model.** On
+synthetic data generated the way the pipeline models the opening (D-035 DGP), the 95 % interval
+of the first 30 minutes misses about 6–6.5 % of the time. This holds at 25 and 60 days, in both
+tails, and also with the true EGARCH parameters (F-020 c, f), so the opening-layer estimate is the
+cause. On real data the opening coverage is correct (5.33 %, F-017), so this is a property of the
+estimator to watch at 60 days, not a failure seen in the data.
