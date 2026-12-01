@@ -266,6 +266,27 @@ L-018).
 
 **4. Remaining engineering:** G-02 (config with the result), G-06 (pinned requirements).
 
+## Priorities after v3.9 (set 2026-11-30)
+
+The gate's design (L-017) is settled: D-039 is adopted (F-021 a). Production has a terminal tool
+(D-040, F-021 b). Model search stays paused.
+
+**1. Keep the ingestion current.** The 60-day run and the live tool both need it. On 2026-11-30
+the database had no bars for that day (F-021 d, L-020).
+
+**2. Accumulate to 60 test days** (62 sessions, about 2027-01-20). Then run the v3.9 notebook
+unchanged as RUN-007, with the D-039 gate. D-023 and D-028 are read as adoption rules only
+(D-036, L-018).
+
+**3. Watch the opening coverage at 60 days (L-019).** On synthetic data it misses about 6 % at
+95 %, and GATE-MS shows the same (F-021 a). On real data it covers (5.33 %, F-017).
+
+**4. Validate the tool's extra outputs before relying on them.** These are the 90 % intervals and
+the running max / min (L-020). Any test has to be pre-registered and scored on the same
+walk-forward days.
+
+**5. Remaining engineering:** G-02 (config with the result), G-06 (pinned requirements).
+
 ## Suggested sequence
 
 1. Phase 0 + G-04 (synthetic check), then the first valid calibration report.

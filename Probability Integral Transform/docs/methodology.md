@@ -1,7 +1,8 @@
-# Methodology — `modelo1.ipynb` (v3.8)
+# Methodology — `modelo1.ipynb` (v3.9)
 
-This document describes **what the notebook does in v3.8** (2026-11-30; next run RUN-007), step by step.
-v3.8 moves the library to `src/` without changing it (G-01, D-038; layout in § 11), tests an
+This document describes **what the notebook does in v3.9** (2026-11-30; next run RUN-007), step by step.
+v3.9 re-opens the aligned gate DGP together with a 10-seed rule for the gate's 1-step checks (D-039, § 10)
+and adds a production forecast tool outside the notebook (D-040, § 14). v3.8 moves the library to `src/` without changing it (G-01, D-038; layout in § 11), tests an
 aligned gate DGP that was not adopted (D-035, § 10) and reports confirmed market events in G-07
 as INFO (D-037, § 3). v3.7 drops the overnight gap from the production opening layer (production = `t-sinGap`, D-033),
 adds an overnight-gap check and an extreme-volume check to G-07 (D-032), and adds the two control
@@ -372,7 +373,8 @@ same code runs on synthetic bars with the real calendar:
 
 | Run | Data-generating process | Fit | Passes if |
 |-----|-------------------------|-----|-----------|
-| GATE-t, GATE-FHS | Zero-mean EGARCH-t (ν = 6), opening layer A = 1.5, B = 0.25, C = 1, gaps 2 %·t(3). Drawn by `arch`'s simulator with the opening factor applied afterwards, outside the variance recursion. An aligned alternative, the factor inside the recursion as the filter and the simulator see it (`generar_sintetico_produccion`, `GATE_DGP_ALINEADO = True`), failed its acceptance in v3.8 and is not adopted (D-035, F-020 e). The opening KS of this check is oversized: it rejects in 19–29 % of seeds at 25 days (L-017) | `t`, `FHS` | 1-step and cumulative close/high/low KS p > 0.05 (Holm) |
+| GATE-t, GATE-FHS | Zero-mean EGARCH-t (ν = 6), opening layer A = 1.5, B = 0.25, C = 1, gaps 2 %·t(3), seed 342. From v3.9 drawn bar by bar with the opening factor inside the variance recursion, as the filter and the simulator see it (`generar_sintetico_produccion`, `GATE_DGP_ALINEADO = True`, D-035, D-039). Until v3.8 it was drawn by `arch`'s simulator with the factor applied outside the recursion; that DGP's opening KS rejects in 19–29 % of seeds at 25 days (F-020 f) | `t`, `FHS` | cumulative close/high/low KS p > 0.05 (Holm). Their 1-step KS values are reported but decide in GATE-MS |
+| GATE-MS (v3.9, D-039) | the same DGP with 10 fixed seeds, 2001–2010 | `t`, `FHS`, 1-step walk-forward only (`src/gate.py`, parallel processes) | for each variant, the 1-step KS of the opening and of all minutes rejects (p < 0.05) in at most 2 of the 10 seeds. At nominal size the gate stops by chance with probability 1.2 % per check |
 | DIAG-sinGap | same | `t` without the gap | diagnostic only |
 | GATE-PK | EGARCH-X-t with the Parkinson range (`generar_sintetico_x`, bar by bar through the bridge), (ω, α, γ, β, δ) = (−0.028, 0.02, −0.01, 0.983, 0.13), ν = 10: the medians of the real training fits | `t-PK` | 1-step KS p > 0.05 (all, opening) and median δ̂ within 0.5–1.5 × 0.13 |
 | NULL-PK | the GATE-t data (no range effect) | `t-PK` | 1-step KS p > 0.05 and \|t_δ\| > 1.96 in ≤ 20 % of the windows |
@@ -433,6 +435,8 @@ the orchestration, the tables and the figures.
 | `src/evaluate.py` | PIT, Kupiec, Christoffersen, KS with Holm, 1-step and multi-step log scores, Diebold-Mariano, per-day differences |
 | `src/synthetic.py` | the gate's generators |
 | `src/walkforward.py` | `walk_forward` |
+| `src/gate.py` | GATE-MS: the 10-seed 1-step checks and their stop rule (v3.9, D-039) |
+| `src/production.py` | the production forecast tool (v3.9, D-040, § 14) |
 | `src/lib.py` | re-exports everything: `from src.lib import *` in the notebook, `vars(src.lib)` in tests and scripts |
 
 The functions were moved, not rewritten: their bytecode, constants and defaults equal those of the
@@ -440,7 +444,7 @@ former lib cell, and `scripts/reproducir_run006.py` recomputes every library out
 compares the files byte for byte. `tests/` checks the library without a database:
 `python -m pytest tests -q`.
 
-## 12. Configuration reference (v3.8)
+## 12. Configuration reference (v3.9)
 
 | Constant | Value | Meaning |
 |----------|-------|---------|
@@ -464,7 +468,9 @@ compares the files byte for byte. `tests/` checks the library without a database
 | `DQ_PERMITIR_ERRORES` | `False` | Continue despite data-quality errors |
 | `DQ_UMBRAL_GAP_PCT`, `DQ_FACTOR_VOLUMEN` | 15.0, 50.0 | G-07 overnight-gap threshold (%) and extreme-volume factor (D-032) |
 | `PERMITIR_GATE_FALLIDO` | `False` | Continue despite a failed synthetic gate |
-| `GATE_DGP_ALINEADO` | `False` | `True` = the aligned gate DGP of D-035 (not adopted, F-020 e); `False` = the RUN-006 DGP |
+| `GATE_DGP_ALINEADO` | `True` | `True` = the aligned gate DGP of D-035 with GATE-MS (D-039); `False` = the RUN-006 gate, without GATE-MS |
+| `GATE_SEMILLAS`, `GATE_MAX_RECHAZOS` | 2001–2010, 2 | GATE-MS seeds and stop rule (D-039; the notebook asserts these values) |
+| `GATE_N_JOBS` | min(7, cores − 1) | Processes for GATE-MS |
 | `VARIANTES_1STEP` | `t-PK`, `t-E0` | M-04 base variants (1-step only) |
 | `ORIGENES_APERTURA`, `ORIGENES_INTRADIA` | [0]; 30, 45, …, 345 | Origin sets of the D-028 rule |
 | `COSTO_MAX_D028` | 2.0 | Maximum runtime of `t-REG` relative to `t` |
@@ -485,3 +491,53 @@ compares the files byte for byte. `tests/` checks the library without a database
 - The Parkinson EGARCH-X has no multi-step forecast (§ 5b, L-010). The Realized EGARCH has one
   (§ 5c), but its high/low paths still come from the production bridge, not from its own range
   model.
+
+## 14. Production forecast tool (v3.9, D-040)
+
+`scripts/run_production.py` forecasts the next 30 minutes of one ticker with the production model
+`t-sinGap`, outside the notebook. All its logic is in `src/production.py`.
+
+```
+python scripts/run_production.py --ticker NVDA --date latest
+python scripts/run_production.py --ticker NVDA --date 2026-11-23 --hora 09:30
+```
+
+**The model is the walk-forward's, for one day and one origin.**
+- Fit: zero-mean EGARCH(1,1)-t (GARCH fallback, D-004) on the 2 complete sessions before the
+  forecast session.
+- Opening layer: A, B on the standardized residuals of all earlier sessions (expanding, no gap
+  covariate).
+- Filter: through the forecast session's bars up to the origin.
+- Simulation: 10,000 paths with the opening factor inside the recursion and the 20-step bridge.
+
+A unit test checks, for EGARCH and GARCH days and three origins, that the tool gives the simulator
+the same inputs as `walk_forward`: parameters, A, B, first-step σ and factor. On real data, the
+tool at 09:30 reproduces the RUN-006 `t-sinGap` log on all 25 test days
+(`scripts/d040_aceptacion_real.py`, F-021).
+
+**Origin.**
+- `--hora auto` (default) uses the last bar while the session is in progress; the horizon is cut
+  at the close.
+- For a session with all its bars, `auto` takes the last origin with the full 30 minutes. This is
+  a historical forecast, shown next to the realized bars with their PIT.
+- If the session has closed but the database lacks its last bars, `auto` uses the last bar and
+  says so.
+- `--hora HH:MM` sets the origin bar.
+- The model does not forecast across the close or the overnight gap, so a session has no forecast
+  before its 09:30 bar exists.
+- With `--date latest`, the tool warns when the database ends before the session that should
+  already have bars (ingestion lag).
+
+**No look-ahead.** Bars after the origin are dropped before the D-017 repair. G-07 checks the
+sessions used for estimation, and an ERROR stops the tool unless `--permitir-errores` is given.
+
+**Output.**
+- Console: S0; then the median and the 90 % and 95 % intervals at h = 5, 15 and 30 for the close,
+  the bar's high and low, and the running max and min since the origin; the run time.
+- `results/PROD/` (git-ignored): a CSV of per-minute percentiles (2.5 … 97.5) for the five series
+  and a PNG fan chart.
+
+**What is validated.** At the 95 % level, the close and the bar's high and low cover (F-017,
+Kupiec-Holm 0/30). The 90 % intervals and the running max and min are not tested (L-020). The
+model has zero mean: it forecasts volatility, not direction. Its median close can still differ
+slightly from S0, through the EGARCH asymmetry (γ) and simulation noise.

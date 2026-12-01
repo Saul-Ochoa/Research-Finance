@@ -138,3 +138,26 @@ of the first 30 minutes misses about 6–6.5 % of the time. This holds at 25 and
 tails, and also with the true EGARCH parameters (F-020 c, f), so the opening-layer estimate is the
 cause. On real data the opening coverage is correct (5.33 %, F-017), so this is a property of the
 estimator to watch at 60 days, not a failure seen in the data.
+
+**L-017 follow-up (2026-11-30, v3.9): the opening check is fixed by D-039.** The gate's 1-step
+checks now count rejections over 10 fixed seeds of the aligned DGP. Each of the four checks
+stops the gate by chance with probability 1.2 %, at most 4.6 % for all four. The rule passed its
+25-day acceptance (F-021 a). What remains of L-017: the gate's other checks still run on one seed
+(342). Each of them keeps a false-stop chance of about 5 %, so some false stops are still possible.
+
+**L-020 — The production tool forecasts only what was validated, and only as fresh as the
+database.** `scripts/run_production.py` (D-040) runs the validated `t-sinGap` model exactly
+(F-021 b). Its output still carries these limits:
+- **Validated output.** Only the 95 % intervals of the close and of the bar's high and low have
+  been validated (F-017). The 90 % intervals and the running max / min since the origin are
+  printed but have never been tested. On the real data the PIT's body drifts, so the inner
+  quantiles are less reliable than the 95 % tails (D-019).
+- **No direction.** The median is not a price forecast. The model has zero mean (D-019), and any
+  gap between the median and S0 comes from the EGARCH asymmetry and the simulation (F-021 d).
+- **Data timeliness.** The tool forecasts from the last bar in the database. When the ingestion
+  lags, the forecast is historical and the tool says so; on 2026-11-30 the base had no bars of
+  that session. A forecast is live only when the database is.
+- **No pre-open forecast.** The model does not cross the close or the overnight gap (D-033), so
+  there is no forecast for a session before its first bar.
+- **Each run is one draw.** The Monte Carlo quantiles of 10,000 paths carry noise of a few cents
+  at the tails, and the seed is fixed (42) for reproducibility.

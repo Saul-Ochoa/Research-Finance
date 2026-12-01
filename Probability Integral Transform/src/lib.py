@@ -21,6 +21,7 @@ from .simulate import *  # noqa: F401,F403
 from .evaluate import *  # noqa: F401,F403
 from .synthetic import *  # noqa: F401,F403
 from .walkforward import *  # noqa: F401,F403
+from .gate import *  # noqa: F401,F403
 from .synthetic import _chequear_calendario_sintetico  # noqa: F401
 from .models import _abs_ret_por_minuto, _ajustar_decaimiento, _arch_kw, _spec  # noqa: F401
 from .evaluate import _fila_tests, _frac_dias_rechazo  # noqa: F401

@@ -1416,3 +1416,103 @@ on the days with the same data". The notebook's output files were compared with 
   - the new G-07 columns and incidents in `calidad_datos` and `calidad_incidencias` (gap,
     extreme volume, the known event of 2026-11-23 as INFO);
   - wall-clock time in `m04full_calibracion` (every statistic is equal).
+
+
+## v3.9 — multi-seed gate, production tool (2026-11-30)
+
+| Item | Setting |
+|------|---------|
+| Code | `src/gate.py` (GATE-MS, D-039), `src/production.py` and `scripts/run_production.py` (D-040) |
+| Notebook | `GATE_DGP_ALINEADO = True`, `GATE_SEMILLAS = 2001–2010`, `GATE_MAX_RECHAZOS = 2`; the single-seed 1-step checks of GATE-t and GATE-FHS are reported as information |
+| Tests | `python -m pytest tests -q` → 56 passed (new: `test_gate_multisemilla.py`, `test_production.py`) |
+| Pre-registration | commit `ea68296`, before any run of GATE-MS or of the tool on real data |
+
+### F-021 — The multi-seed gate passes (D-039 adopted); the production tool equals the validated walk-forward
+
+**a) D-039 acceptance: the 25-day gate passes.** The v3.9 notebook was run as pre-registered.
+It used the RUN-006 calendar (`FECHA_FIN = "2026-11-27"`, 25 test days) and wrote its output to
+the git-ignored `results/DRY/`. It took 2 h 22 min, GATE-MS in parallel. Every acceptance check
+of the notebook passed, including "Reproduce RUN-006 on the days with the same data". D-039 is
+adopted, so the gate's production DGP is now the aligned one of D-035.
+
+GATE-MS: 10 seeds, aligned production DGP, 1-step walk-forward, rejection when KS p < 0.05; the gate fails at 3 or more of 10.
+
+| Variant | Check | Rejecting seeds | Median p | Mean hit rate (95 %) | Passes |
+|---------|-------|-----------------|----------|----------------------|--------|
+| `t` | opening (m ≤ 30) | 1 / 10 (2010: 0.043) | 0.34 | 5.9 % | ✅ |
+| `t` | all minutes | 1 / 10 (2009: 0.001) | 0.38 | 5.0 % | ✅ |
+| FHS | opening | 1 / 10 (2010: 0.025) | 0.25 | 5.8 % | ✅ |
+| FHS | all minutes | 0 / 10 | 0.77 | 5.1 % | ✅ |
+
+- **The rates match nominal size.** Three rejections in 40 checks, against 2 expected at 5 %.
+  This agrees with the investigation of F-020 f (1 of 21 seeds per variant).
+- **The opening under-coverage of L-019 shows again.** The opening hit rate is 5.9 % for `t`
+  and 5.8 % for FHS, and the all-minutes rate is 5.0–5.1 %.
+- **The single-seed values are now information only.** On seed 342 FHS still gives an opening p
+  of 0.033, the value that stopped v3.8 (F-020 e). `t` gives 0.11.
+
+The rest of the gate ran on seed 342 with the aligned DGP. It passed with the same thresholds:
+- **GATE-t and GATE-FHS:** close, high and low KS min Holm = 1.0.
+- **NULL-PK:** opening 0.089 (0.37 in RUN-006), all minutes 0.70.
+- **NULL-REG:** opening 0.055 (0.20 in RUN-006), all minutes 0.99.
+
+The checks that do not use the production DGP are identical to RUN-006: GATE-PK, POWER-PK,
+GATE-REG and the κ ratio.
+
+There are two informative changes, both from the new DGP draw:
+- **NULL-REG's κ:** the share of windows with t_κ > 1.96 falls from 0.36 to 0.08, and its median
+  falls from 0.037 to 0.
+- **SIZE-REG:** the p-value rises from 0.021 to 0.11.
+
+With the aligned DGP, the Realized EGARCH no longer finds a spurious range term in data that
+have none.
+
+**b) D-040 acceptance: the tool's inputs to the simulator equal the walk-forward's.**
+- **Synthetic** (`tests/test_production.py`, 10 tests):
+  - On a 8-session calendar, the tool's inputs to the simulator equal those of `walk_forward` for
+    the same day. Six cases: origins 09:30, 10:15 and 14:07, on one EGARCH day and on one day
+    that falls back to GARCH. The parameters, A and B agree to a relative 1e-12, and the
+    first-step σ·f to 1e-9.
+  - Cutting the data at the origin gives identical paths: no look-ahead.
+  - Further tests cover the origin rules (in progress, closed with missing bars, horizon cut at
+    the close), the tables and the stale-database warning.
+- **Real data, the 25 test days of RUN-006** (`scripts/d040_aceptacion_real.py`,
+  `results/D040-produccion/aceptacion_run006.csv`). For each test day, the tool ran from the
+  09:30 origin and was compared with the `t-sinGap` log of RUN-006:
+  - the model (EGARCH or GARCH fallback) is the same on 25 of 25 days;
+  - the largest relative difference is 5.7e-13 in the parameters, 2e-16 in A and B, and 1.4e-16
+    in the first-minute opening factor.
+
+**c) Example.** `python scripts/run_production.py --ticker NVDA --date latest`, run on 2026-11-30.
+The data end at 2026-11-27, an early-close session, so the tool makes a historical forecast. It
+uses the origin 12:29, S0 = 149.35, and a GARCH fallback fitted on 2026-11-24 and 2026-11-25
+(ν = 11.4). The opening layer is A = 3.11, B = 0.265, from 26 sessions. The run took 3.4 s.
+
+| h | Close P50 | Close 95 % | Bar high 95 % | Bar low 95 % | Realized close (PIT) |
+|---|-----------|------------|---------------|--------------|----------------------|
+| 5 | 149.35 | [148.52, 150.19] | [148.72, 150.29] | [148.43, 150.00] | 149.16 (32 %) |
+| 15 | 149.35 | [147.86, 150.84] | [148.04, 150.97] | [147.75, 150.66] | 149.12 (38 %) |
+| 30 | 149.35 | [147.21, 151.60] | [147.38, 151.68] | [147.08, 151.39] | 150.62 (88 %) |
+
+A single day's PIT values are an illustration, not evidence. The evidence for these intervals
+is F-017.
+
+**d) Three corrections and deviations, stated here because the decisions log is append-only:**
+1. **The median close is not S0 exactly.** D-040 says that "the median close equals S0 up to
+   Monte Carlo noise". That holds only for a symmetric model:
+   - When the EGARCH is fitted, its γ makes the variance depend on the sign of the shocks, so
+     the simulated paths are not symmetric around S0. The median can then move away from S0 by
+     more than the Monte Carlo noise.
+   - In the example the fallback is a GARCH, which is symmetric, and the median equals S0 to
+     the cent.
+   - The tool's console note says this. The model still has zero mean and forecasts volatility,
+     not direction (D-019).
+2. **Training window.** The brief named 1,170 bars, the window of the notebook's visual
+   backtest. The tool fits on the 2 complete sessions before the forecast session, as the
+   validated walk-forward does (D-040). For example, on a Monday these are Thursday and Friday.
+   It never fits on fewer bars: a day with too few sessions or a G-07 error stops it with a
+   message.
+3. **Ingestion lag.** On 2026-11-30 the database had no bars for that day. The tool's
+   `--date latest` therefore falls back to the last session in the base, 2026-11-27. It prints a
+   warning that the forecast is not live. A forecast that is genuinely live needs the ingestion
+   to keep up with the market (L-020).

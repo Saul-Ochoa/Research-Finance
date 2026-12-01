@@ -6,7 +6,7 @@ project builds Monte Carlo OHLC forecasts with an EGARCH model, an intraday open
 Brownian bridge. It then evaluates them with the **Probability Integral Transform (PIT)**: if a
 forecast density is correct, `u = F̂(realized)` is i.i.d. Uniform(0,1).
 
-## Status (2026-11-30, v3.8; last run RUN-006)
+## Status (2026-11-30, v3.9; last run RUN-006)
 
 | Component | State |
 |-----------|-------|
@@ -17,10 +17,11 @@ forecast density is correct, `u = F̂(realized)` is i.i.d. Uniform(0,1).
 | Monte Carlo OHLC via Brownian bridge, own path simulator | ✅ (D-013); bridge bias at h = 1 remains (R-06) |
 | Walk-forward: full sample, 25 test days, cumulative (17,640 obs per variant) and 1-step rolling origins (9,545 obs) | ✅ |
 | Tests: Kupiec, Christoffersen, KS with Holm correction; 1-step and **multi-step** log score + Diebold-Mariano | ✅ |
-| **Synthetic gate (G-04), blocking**: the notebook stops before real data if it fails | ✅ (D-024, D-030). Its opening check is oversized (19–29 % rejections at 25 days); the aligned generator (D-035) was not adopted, and a gate design is to be decided before the 60-day run (L-017, F-020) |
+| **Synthetic gate (G-04), blocking**: the notebook stops before real data if it fails | ✅ (D-024, D-030). Since v3.9 the generator is aligned with the pipeline (D-035), and its 1-step checks count rejections over 10 fixed seeds (GATE-MS: the gate stops at 3 or more of 10; D-039, F-021 a). The old single-seed opening check was oversized (F-020 f) |
 | **Realized volatility (M-04)**: EGARCH-X with the Parkinson range (1-step) and **Realized EGARCH** with a measurement equation for the range (1-step and multi-step), with engine, size and oracle controls | ✅ exploratory (D-023, D-028, D-034, D-036; F-015, F-017, F-018, F-020) |
 | **Library in `src/` (G-01)**: the notebook only configures, orchestrates and plots; reproduces RUN-006 byte for byte | ✅ (D-038, F-020 a) |
-| Unit tests (`tests/`, 44, including reduced synthetic gates) | ✅ |
+| **Production forecast tool**: `scripts/run_production.py`, the validated `t-sinGap` for the next 30 minutes from the terminal; equals the walk-forward on the 25 RUN-006 days to 6e-13 | ✅ (D-040, F-021 b). Only the 95 % close / high / low intervals are validated (L-020) |
+| Unit tests (`tests/`, 56, including reduced synthetic gates and the production tool) | ✅ |
 | CRPS, pinball, benchmarks beyond constant σ, Berkowitz | *(planned)* |
 
 **Bottom line.**
@@ -45,8 +46,11 @@ forecast density is correct, `u = F̂(realized)` is i.i.d. Uniform(0,1).
   recovers about two thirds of what estimating on 2 days costs. D-028 is read as an adoption rule
   only (D-036, L-018).
 - **Production is the zero-mean EGARCH-t with the expanding opening layer, without the gap**
-  (D-033). Model search is paused until 60 test days (about 2027-01-20). Before that run the
-  synthetic gate's opening check needs a decision (L-017, F-020 e–f).
+  (D-033). Model search is paused until 60 test days (about 2027-01-20). That run uses the
+  multi-seed gate, which passed its 25-day acceptance (D-039, F-021 a).
+- **Production can be run from the terminal** (D-040). The tool is the validated walk-forward
+  model, input for input (F-021 b). It forecasts volatility, not direction, and is only as live
+  as the database (L-020).
 
 ## Method in one paragraph
 
@@ -81,12 +85,12 @@ they are and G-07 reports it as a known event (D-037).
 
 | File | Contents |
 |------|----------|
-| [docs/methodology.md](docs/methodology.md) | What the notebook does (v3.8), step by step |
+| [docs/methodology.md](docs/methodology.md) | What the notebook and the production tool do (v3.9), step by step |
 | [docs/model_review.md](docs/model_review.md) | Defects R-01…R-15 of the original notebook, with evidence and fixes |
 | [docs/improvement_roadmap.md](docs/improvement_roadmap.md) | Prioritized improvements, what is done, references |
-| [docs/results.md](docs/results.md) | Run log and findings F-001…F-020 |
-| [docs/decisions.md](docs/decisions.md) | Design decisions D-001…D-038 (append-only) |
-| [docs/limitations.md](docs/limitations.md) | What the study cannot claim, L-001…L-019 |
+| [docs/results.md](docs/results.md) | Run log and findings F-001…F-021 |
+| [docs/decisions.md](docs/decisions.md) | Design decisions D-001…D-040 (append-only) |
+| [docs/limitations.md](docs/limitations.md) | What the study cannot claim, L-001…L-020 |
 
 ## Repository layout
 
@@ -96,7 +100,7 @@ Probability Integral Transform/
 ├── .gitignore                  # blocks .env, keys, raw data, logs/; re-includes results/ tables and figures
 ├── .env                        # DB credentials (git-ignored, never commit)
 ├── notebooks/
-│   ├── modelo1.ipynb           # v3.8: config, orchestration, gate, runs, tables, figures (code in src/)
+│   ├── modelo1.ipynb           # v3.9: config, orchestration, gate, runs, tables, figures (code in src/)
 │   └── archive/                # v3.1 … v3.6 as they were run
 ├── src/
 │   ├── lib.py                  # re-exports the modules below (what the notebook, tests and scripts import)
@@ -106,8 +110,12 @@ Probability Integral Transform/
 │   ├── evaluate.py             # PIT, Kupiec, Christoffersen, KS-Holm, log scores, Diebold-Mariano
 │   ├── synthetic.py            # gate data generators
 │   ├── walkforward.py          # walk-forward driver
+│   ├── gate.py                 # GATE-MS: 10-seed 1-step checks and their stop rule (D-039)
+│   ├── production.py           # production forecast: origin, fit, simulation, tables, fan chart (D-040)
 │   └── data_quality.py         # G-07: NYSE calendar and per-session checks (pure functions)
 ├── scripts/
+│   ├── run_production.py       # production forecast CLI (D-040)
+│   ├── d040_aceptacion_real.py # D-040 acceptance: the tool vs RUN-006's t-sinGap log, 25 days
 │   ├── check_data_quality.py   # G-07 CLI: all tickers, log + per-day CSV, exit code 1 on errors
 │   ├── m04_potencia_regarch.py # synthetic power study of the D-028 rule (multi-seed)
 │   ├── d034_controles.py       # D-034: size study, t-R0 control, real-data controls (parallel jobs)
@@ -120,7 +128,9 @@ Probability Integral Transform/
 │   ├── RUN-002/ … RUN-006/     # CSV tables and PNG figures cited by docs/results.md
 │   ├── DQ-2026-11-30/          # G-07 gap and volume summary, 11 tickers (F-019)
 │   ├── G01-reproduccion/       # 72-file byte comparison with RUN-006 (F-020 a)
-│   └── D035-D036/              # aligned gate DGP, oracle diagnostic, investigation (F-020 c–f)
+│   ├── D035-D036/              # aligned gate DGP, oracle diagnostic, investigation (F-020 c–f)
+│   ├── D040-produccion/        # the tool's real-data acceptance (F-021 b)
+│   └── PROD/                   # production forecasts (git-ignored: outputs, not evidence)
 ├── tests/                      # pytest: bridge, simulators, opening layer, data quality, M-04, Realized EGARCH, synthetic gates
 └── docs/
 ```
@@ -135,8 +145,37 @@ volume`).
 
 ```
 python scripts/check_data_quality.py          # data-quality check, every ticker, up to the last completed session
-python -m pytest tests -q                     # 44 unit tests incl. reduced synthetic gates, no database
+python -m pytest tests -q                     # 56 unit tests incl. reduced synthetic gates, no database
 ```
+
+### Production forecast (D-040)
+
+```
+python scripts/run_production.py --ticker NVDA --date latest
+python scripts/run_production.py --ticker NVDA --date 2026-11-23 --hora 09:30   # a past day and origin
+```
+
+`--date latest` uses the last session in the database. With `--hora auto`, the default, the
+origin depends on the session:
+- **In progress:** the forecast starts at the last bar, and the horizon stops at the close.
+- **Complete:** the origin is the last one with the full 30 minutes. The forecast is historical
+  and is printed next to the realized bars.
+
+The model is fitted on the 2 complete sessions before the forecast session; on a Monday these
+are Thursday and Friday. The opening layer is fitted on all earlier sessions.
+
+The console shows:
+- S0;
+- the median and the 90 % and 95 % intervals at +5, +15 and +30 minutes for the close, the bar's
+  high and low, and the running max / min;
+- the run time.
+
+`results/PROD/` receives a CSV of per-minute percentiles and a PNG fan chart. Other options are
+`--sims` (10,000), `--seed` (42) and `--permitir-errores` (continue despite G-07 errors). The tool
+warns when the database lags the market.
+
+Only the 95 % close and bar high / low intervals are validated (F-017, L-020). The median is not a
+direction forecast (D-019).
 
 Then run `notebooks/modelo1.ipynb` (about 2.5 hours on one core: the synthetic gate and eight full
 walk-forward variants). Change `TICKER`, `RUN_ID`, `FECHA_FIN` and the other constants in the
