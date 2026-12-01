@@ -2,11 +2,17 @@
 
     python scripts/run_production.py --ticker NVDA --date latest
     python scripts/run_production.py --ticker NVDA --date 2026-11-26 --hora 09:30
+    python scripts/run_production.py --ticker NVDA --date latest --shadow --esperar-ny 09:35   # scheduled (D-041)
 
 `--date latest` takes the last session in the database. `--hora auto` (default) forecasts from the last bar if
 the session is in progress, or from the last origin with the full 30 minutes if it is complete (historical
-forecast, with the realized bars). All the logic is in `src/production.py`; this script parses, prints and saves.
-Output: console summary, and a CSV of percentiles and a PNG fan chart in results/PROD/ (git-ignored).
+forecast, with the realized bars). All the logic is in `src/production.py` and `src/shadow.py`; this script
+parses, prints and saves. Output: console summary, a CSV of percentiles in results/PROD/reports/ and a PNG fan
+chart in results/PROD/figures/ (both git-ignored).
+
+--shadow (D-041): today's live forecast only, saved for the end-of-day scoring (scripts/update_logs.py). On a
+day without an NYSE session it logs [INFO] Mercado cerrado and exits 0; with no bars of today in PostgreSQL after
+10 minutes of retries it logs [ERROR] to results/PROD/logs/shadow_errors.log and exits 1.
 """
 import argparse
 import sys
@@ -14,12 +20,15 @@ import time
 import warnings
 from pathlib import Path
 
+import pandas as pd
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 warnings.filterwarnings("ignore")
 
 from src.production import (SERIES, ErrorProduccion, grafico_abanico, pronosticar,  # noqa: E402
                             resumen_horizontes, tabla_percentiles)
+from src.shadow import ErrorShadow, esperar_hasta_ny, pronostico_shadow, rutas  # noqa: E402
 
 
 def imprimir(pr, resumen):
@@ -68,9 +77,16 @@ def main():
     ap.add_argument("--seed", type=int, default=42)
     ap.add_argument("--out", default=str(ROOT / "results" / "PROD"))
     ap.add_argument("--permitir-errores", action="store_true", help="seguir aunque G-07 encuentre errores")
+    ap.add_argument("--shadow", action="store_true", help="pronóstico shadow de hoy (D-041), para update_logs.py")
+    ap.add_argument("--esperar-ny", metavar="HH:MM", help="esperar hasta esa hora de Nueva York antes de empezar")
+    ap.add_argument("--ahora", help="solo ensayos de --shadow: reloj fijo 'YYYY-MM-DD HH:MM:SS' (hora NY)")
     a = ap.parse_args()
 
+    if a.esperar_ny:
+        esperar_hasta_ny(a.esperar_ny)
     t0 = time.perf_counter()
+    if a.shadow:
+        return shadow(a, t0)
     try:
         pr = pronosticar(ticker=a.ticker, fecha=a.date, hora=a.hora, seed=a.seed,
                          permitir_errores=a.permitir_errores, n_sim=a.sims)
@@ -82,12 +98,27 @@ def main():
     resumen = resumen_horizontes(tabla).rename(columns=lambda c: c.replace(".", "_"))
     imprimir(pr, resumen)
 
-    out = Path(a.out)
-    out.mkdir(parents=True, exist_ok=True)
+    r = rutas(Path(a.out))
     base = f"{a.ticker}_{pr['fecha']}_{pr['ts_origen']:%H%M}"
-    tabla.to_csv(out / f"{base}_percentiles.csv", index=False)
-    grafico_abanico(pr, out / f"{base}_abanico.png")
-    print(f"\nGuardado: {out / (base + '_percentiles.csv')}\n          {out / (base + '_abanico.png')}")
+    tabla.to_csv(r["reports"] / f"{base}_percentiles.csv", index=False)
+    grafico_abanico(pr, r["figures"] / f"{base}_abanico.png")
+    print(f"\nGuardado: {r['reports'] / (base + '_percentiles.csv')}\n          {r['figures'] / (base + '_abanico.png')}")
+    print(f"Tiempo de ejecución: {time.perf_counter() - t0:.1f} s")
+    return 0
+
+
+def shadow(a, t0):
+    """--shadow: today's live forecast (D-041). Exit 0 if made or not due (market closed, already made)."""
+    ahora = pd.Timestamp(a.ahora, tz="America/New_York") if a.ahora else None
+    try:
+        res = pronostico_shadow(a.ticker, out=Path(a.out), ahora=ahora, seed=a.seed, n_sim=a.sims)
+    except ErrorShadow:
+        print(f"Tiempo de ejecución: {time.perf_counter() - t0:.1f} s")
+        return 1
+    if res["estado"] == "ok":
+        pr = res["pr"]
+        imprimir(pr, resumen_horizontes(tabla_percentiles(pr)).rename(columns=lambda c: c.replace(".", "_")))
+        print("\nGuardado:\n" + "\n".join(f"          {v}" for v in res["archivos"].values()))
     print(f"Tiempo de ejecución: {time.perf_counter() - t0:.1f} s")
     return 0
 

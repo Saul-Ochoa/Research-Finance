@@ -1516,3 +1516,60 @@ is F-017.
    `--date latest` therefore falls back to the last session in the base, 2026-11-27. It prints a
    warning that the forecast is not live. A forecast that is genuinely live needs the ingestion
    to keep up with the market (L-020).
+
+
+## v3.10 — shadow production (2026-12-01)
+
+| Item | Setting |
+|------|---------|
+| Code | `src/shadow.py`; `scripts/run_production.py --shadow`, `scripts/update_logs.py`, `scripts/check_shadow_health.py`, `scripts/shadow_tarea.bat`, `scripts/instalar_tareas_shadow.ps1` |
+| Output | `results/PROD/{reports,figures}/` git-ignored; `results/PROD/shadow_log.csv` and `results/PROD/logs/` versioned |
+| Tests | `python -m pytest tests -q` → 63 passed (new: `test_shadow.py`, 7 tests) |
+| Pre-registration | D-041, commit `2351e13`, before any shadow run |
+
+### F-022 — The shadow pipeline runs end to end on real data; the database is loaded once a day
+
+**a) The tool reads the new session.** `python scripts/run_production.py --ticker NVDA --date latest` was run
+on 2026-12-01 at 01:02 New York time, after the user loaded the 2026-11-30 bars. It took the
+session of 2026-11-30 with no stale-database warning, and wrote the CSV and the PNG (11.9 s).
+
+At that hour no session is open, so the forecast is historical: origin 15:29, the last origin with
+30 minutes. A live forecast needs an open session, so the live path was rehearsed instead (c).
+
+**b) The database is loaded in one batch per session, at night.** The `ingested_at` column of
+`stock_bars_1m` has a single value per NVDA session. In New York time, the sessions were loaded:
+
+| Session | Loaded |
+|---------|--------|
+| 2026-11-20 | 11-22 22:30 |
+| 2026-11-23 | 11-25 15:12 |
+| 2026-11-24 | 11-25 23:02 |
+| 2026-11-25 | 11-26 00:40 |
+| 2026-11-27 | 11-27 22:52 |
+| 2026-11-30 | 12-01 00:33 |
+
+The user's scheduled download (20:15) writes CSV files, not the database. As it stands, the
+database never holds today's bars at 09:35 or the realized bars at 16:05.
+
+Two options were offered: fetch the current session from Yahoo, or make the PostgreSQL
+ingestion intraday. The user chose the second (D-041). Until that ingestion exists, every shadow
+day ends with an `[ERROR]` and no forecast (L-021).
+
+**c) Rehearsal on real data with the clock set to 2026-11-30** (`--ahora`, output to a scratch folder):
+- **Forecast at 09:35:30.** The origin is 09:34; the 5 bars from 09:30 to 09:34 had closed, and
+  the 09:35 bar was left out. The fit fell back to GARCH, trained on 11-25 and 11-27, with
+  ν = 8.96. The opening layer was A = 2.93, B = 0.283 (27 sessions), and the first-step σ was
+  0.284 %. The 95 % interval of the close at +30 minutes was [142.20, 155.16] around S0 = 148.62.
+  The run took 5.5 s.
+- **Second run the same day:** `[INFO]` "already exists", and the files are unchanged.
+- **Scoring at 16:05:** the row was written with 0 of 9 cells outside the 95 % interval. The PIT at
+  +30 minutes was 0.50 for the close, 0.55 for the high and 0.50 for the low, and
+  `revision_S0 = False`. A second scoring added no row.
+- **Holiday (2026-11-26):** both scripts printed `[INFO] Mercado cerrado` and exited 0.
+- **Session with no bars (2026-12-01):** the forecast logged `[ERROR]` and exited 1. The scoring
+  logged `[ERROR]` for the missing forecast and exited 1.
+- **`shadow_tarea.bat`:** tested with stub scripts. stdout and stderr both reach
+  `cron_YYYY-MM-DD.log`, and the exit code is passed on (1, 0, and 2 for a wrong argument).
+
+**d) Fixed during the rehearsal.** The code commit `2351e13`, stored in the log, was read back by
+pandas as the number 2.351·10¹⁶. The log is now read with text types, and a unit test covers it.

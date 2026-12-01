@@ -287,6 +287,25 @@ walk-forward days.
 
 **5. Remaining engineering:** G-02 (config with the result), G-06 (pinned requirements).
 
+## Priorities after v3.10 (set 2026-12-01)
+
+The development pause starts. Model search stays paused, and the code is frozen at
+`v3.10-shadow-production` during the shadow phase (D-041).
+
+**1. Make the PostgreSQL ingestion intraday (user).** Today's closed bars have to be in the
+database by about 09:45 New York time, and the session's bars after the close. Until then each
+shadow day logs an `[ERROR]` (F-022 b, L-021).
+
+**2. Install the two tasks:**
+`powershell -ExecutionPolicy Bypass -File scripts\instalar_tareas_shadow.ps1`.
+Then run `python scripts/check_shadow_health.py` now and then.
+
+**3. RUN-007 at 62 sessions (2027-01-20).** Run the v3.10 notebook unchanged, with the D-039 gate.
+
+**4. Shadow reading at 60 rows (about 2027-02-26),** as pre-registered in D-041.
+
+**5. Remaining engineering:** G-02 (config with the result), G-06 (pinned requirements).
+
 ## Suggested sequence
 
 1. Phase 0 + G-04 (synthetic check), then the first valid calibration report.

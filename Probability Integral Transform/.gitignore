@@ -15,9 +15,12 @@ __pycache__/
 # --- Scratch runs ---
 notebooks/_dry*.ipynb
 results/DRY/
-# production forecasts (D-040): outputs, not evidence
-results/PROD/
+# production (D-040, D-041): the daily reports and figures are outputs, not evidence. The shadow log
+# (results/PROD/shadow_log.csv) and the text logs (results/PROD/logs/) are versioned for audit.
+results/PROD/reports/
+results/PROD/figures/
 logs/
+!results/PROD/logs/
 
 # --- Raw / heavy data: never versioned (the bars live in PostgreSQL) ---
 data/

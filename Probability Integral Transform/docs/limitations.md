@@ -161,3 +161,30 @@ database.** `scripts/run_production.py` (D-040) runs the validated `t-sinGap` mo
   there is no forecast for a session before its first bar.
 - **Each run is one draw.** The Monte Carlo quantiles of 10,000 paths carry noise of a few cents
   at the tails, and the seed is fixed (42) for reproducibility.
+
+**L-021 — Shadow production is only as good as the intraday ingestion and the machine it runs
+on.** D-041 reads PostgreSQL only.
+- **Loading schedule.** The database is filled in one batch per session at night (F-022 b), so
+  shadow forecasts start only once the ingestion is intraday. It has to store today's closed bars
+  by about 09:45 New York time (the 10-minute retry window), and the session's bars after the
+  close.
+- **A lost day stays lost.** It is not back-filled: a forecast made later from the stored bars
+  would not be prospective.
+- **Forming bars.** If the ingestion stores a bar that is still forming, the tool ignores it, and
+  the scoring flags a changed origin close (`revision_S0`).
+- **Origins vary.** The origin is the last closed bar at run time, so it varies with the
+  ingestion's timing (09:3x). A task that starts late runs as soon as the machine is available,
+  so its origin can fall outside the opening window. The origin is recorded in each row.
+- **The machine.** The Windows tasks run only while the machine is on and the user is logged on.
+- **Weak test at 60 rows.** With 60 forecasts per cell and Holm over the 9 cells, a cell is
+  flagged with these probabilities (binomial, first Holm step):
+
+  | True miss rate | Flagged |
+  |----------------|---------|
+  | 7 % | about 2 % |
+  | 10 % | 14 % |
+  | 15 % | 56 % |
+  | 20 % | 87 % |
+
+  The reading can catch a gross failure only. The three horizons of a day share an origin, so
+  its cells are not independent.
