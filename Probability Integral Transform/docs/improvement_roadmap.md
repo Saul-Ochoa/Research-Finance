@@ -306,6 +306,25 @@ Then run `python scripts/check_shadow_health.py` now and then.
 
 **5. Remaining engineering:** G-02 (config with the result), G-06 (pinned requirements).
 
+## Priorities after v3.11 (set 2026-12-01)
+
+The development pause starts. The code is frozen at `v3.11-shadow-eod` during the shadow phase
+(D-042); the "after v3.10" list is replaced by this one.
+
+**1. Run the shadow every night (user),** after the Yahoo Finance ingestion:
+`python scripts/eod_shadow.py --ticker NVDA --date latest`. The first session is 2026-12-01.
+`python scripts/check_shadow_health.py` lists any session without its row.
+
+**2. RUN-007 at 62 sessions (2027-01-20).** Run the notebook unchanged, with the D-039 gate.
+
+**3. Shadow reading at 60 rows (2027-02-26 if no session is left out),** as pre-registered in
+D-041.
+
+**4. Future phase: live scheduling,** only with a real-time data provider (D-042). The v3.10 code
+is under tag `v3.10-shadow-production`.
+
+**5. Remaining engineering:** G-02 (config with the result), G-06 (pinned requirements).
+
 ## Suggested sequence
 
 1. Phase 0 + G-04 (synthetic check), then the first valid calibration report.

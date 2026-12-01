@@ -1,8 +1,8 @@
-# Methodology — `modelo1.ipynb` (v3.10)
+# Methodology — `modelo1.ipynb` (v3.11)
 
-This document describes **what the notebook does in v3.10** (2026-12-01; next run RUN-007), step by step.
-v3.10 leaves the notebook as it is and adds shadow production: a scheduled live forecast every session and its
-scoring at the end of the day (D-041, § 15).
+This document describes **what the notebook does in v3.11** (2026-12-01; next run RUN-007), step by step.
+v3.10–v3.11 leave the notebook as it is and add shadow production: every session is forecast from 09:35 and
+scored in a nightly batch (D-042, scoring as in D-041, § 15).
 v3.9 re-opens the aligned gate DGP together with a 10-seed rule for the gate's 1-step checks (D-039, § 10)
 and adds a production forecast tool outside the notebook (D-040, § 14). v3.8 moves the library to `src/` without changing it (G-01, D-038; layout in § 11), tests an
 aligned gate DGP that was not adopted (D-035, § 10) and reports confirmed market events in G-07
@@ -439,7 +439,7 @@ the orchestration, the tables and the figures.
 | `src/walkforward.py` | `walk_forward` |
 | `src/gate.py` | GATE-MS: the 10-seed 1-step checks and their stop rule (v3.9, D-039) |
 | `src/production.py` | the production forecast tool (v3.9, D-040, § 14) |
-| `src/shadow.py` | shadow production: live forecast, end-of-day scoring, health (v3.10, D-041, § 15; imported directly, not through `src.lib`) |
+| `src/shadow.py` | shadow production: nightly forecast from 09:35 and scoring, monitor (v3.11, D-042, § 15; imported directly, not through `src.lib`) |
 | `src/lib.py` | re-exports everything: `from src.lib import *` in the notebook, `vars(src.lib)` in tests and scripts |
 
 The functions were moved, not rewritten: their bytecode, constants and defaults equal those of the
@@ -545,63 +545,60 @@ Kupiec-Holm 0/30). The 90 % intervals and the running max and min are not tested
 model has zero mean: it forecasts volatility, not direction. Its median close can still differ
 slightly from S0, through the EGARCH asymmetry (γ) and simulation noise.
 
-## 15. Shadow production (v3.10, D-041)
+## 15. Shadow production (v3.11, D-042; scoring as in D-041)
 
-Every NYSE session, the production tool forecasts NVDA live, and the forecast is scored once the
-realized bars are in the database. The model, its configuration and the seed are those of § 14
-and do not change during the shadow phase. The logic is in `src/shadow.py`; the scripts only parse
-arguments and print.
+Every NYSE session from **2026-12-01**, the production model forecasts NVDA from the 09:35 bar, and
+the forecast is scored against the rest of the session. The run is a nightly batch, started by
+hand after the night's Yahoo Finance ingestion into PostgreSQL. The model, its configuration and
+the seed are those of § 14 and do not change during the shadow phase. The logic is in
+`src/shadow.py`; the scripts only parse arguments and print.
 
-**Forecast, 09:35 New York time:**
-`python scripts/run_production.py --ticker NVDA --date latest --shadow --esperar-ny 09:35`.
-- **Closed market.** If the day has no NYSE session (G-07 calendar), the run prints
-  `[INFO] Mercado cerrado` and exits 0.
-- **Data.** The data come from PostgreSQL only. A bar stamped t is used only after t + 1 minute,
-  so a bar that is still forming is never used, even if the ingestion stored it.
-- **Missing bars.** If today has no closed bar yet, the run retries every 60 s for 10 minutes. It
-  then writes `[ERROR]` to `results/PROD/logs/shadow_errors.log` and exits 1.
-- **Origin.** The origin is today's last closed bar, so the forecast is live. Only one shadow
-  forecast is made per ticker and day; a later run says it exists and leaves it.
-- **Files.** `reports/{T}_{fecha}_shadow_percentiles.csv` holds the per-minute percentiles.
-  `_shadow_sims.npz` holds the 10,000 simulated close, high and low at h = 5, 15, 30, for the
-  exact PIT. `_shadow_meta.json` holds the inputs (parameters, A, B, first-step σ, training days),
-  the run time, the origin's delay and the code commit. The fan chart is
-  `figures/{T}_{fecha}_shadow_abanico.png`.
+```
+python scripts/eod_shadow.py --ticker NVDA --date latest        # every night, after the ingestion
+python scripts/eod_shadow.py --ticker NVDA --date 2026-12-02    # a session that was missed
+python scripts/check_shadow_health.py                           # which sessions still lack their row
+```
 
-**Scoring, 16:05 New York time:** `python scripts/update_logs.py --esperar-ny 16:05`.
-- **Checks first.** If the day has no session: `[INFO] Mercado cerrado`, exit 0. If today's shadow
-  forecast does not exist: `[ERROR]`.
-- **Scoring.** Every shadow forecast without a row in `results/PROD/shadow_log.csv` is scored. It
-  uses the PostgreSQL bars after the D-017 repair, as in the walk-forward. One row per ticker and
-  day records the forecast's inputs, and S0 re-read from the database. A change in S0 is flagged
-  `revision_S0` and logged as `[WARN]`, since it would mean a forming bar was stored.
-- **Per cell.** For h ∈ {5, 15, 30} × {close, bar high, bar low}, the row also records P2.5, P5,
-  P50, P95, P97.5, the realized value, the PIT (share of simulated values ≤ realized) and the 95 %
-  miss.
-- **Pending forecasts.** A forecast whose bars are not yet in the database stays pending (`[INFO]`).
-  After 3 NYSE sessions it becomes `[ERROR]`.
-- Exit 1 if an `[ERROR]` was written.
+**Checks, in order.** Each failed check is an `[ERROR]` with exit code 1, except the first:
+1. The date has no NYSE session: `[INFO] Mercado cerrado`, exit 0.
+2. With `--date latest`, the database ends before the last session that has closed: the night's
+   ingestion has not finished.
+3. The session is before 2026-12-01, the first shadow session.
+4. The session has not closed yet.
+5. The session is already in `shadow_log.csv`: `[INFO]`, exit 0. The first row stands.
+6. A bar from 09:30 to 10:05 is missing in PostgreSQL. A session with fewer bars than the calendar
+   expects, but none missing in that window, is a `[WARN]`.
 
-**Scheduling.** `scripts/instalar_tareas_shadow.ps1` registers two Windows tasks, Monday to Friday.
-Both run `scripts/shadow_tarea.bat pronostico | evaluacion`, which appends stdout and stderr to
-`results/PROD/logs/cron_YYYY-MM-DD.log`.
-- The machine's clock has no daylight saving, and New York's does. Each task therefore starts at
-  the earlier of the two local times that match the New York time (08:35 and 15:05 on this
-  machine).
-- `--esperar-ny` then waits until 09:35 or 16:05 New York time. Nothing has to change when New
-  York changes its clock (2027-03-14).
+**Forecast.** It is the production tool with `--hora 09:35`: h = 1…30, so 09:36 to 10:05. The tool
+drops every bar after 09:35 before the D-017 repair and before the fit (D-040). The forecast
+therefore uses what a live run at 09:35 would have seen, even though it runs at night. A unit test
+changes all the bars after 09:35 and gets identical paths.
 
-**Health.** `python scripts/check_shadow_health.py` reads the files only. It reports:
-- the last successful forecast, and the days and sessions since then;
-- the pending forecasts;
-- the errors and warnings in `shadow_errors.log`;
-- the rows in `shadow_log.csv` and the estimated date of the 60th;
-- the sessions accumulated for RUN-007.
+**Scoring.** The forecast is scored against the session's bars after the D-017 repair, as in the
+walk-forward.
+- At h ∈ {5, 15, 30}, for the close and the bar's high and low, the row records P2.5, P5, P50, P95,
+  P97.5, the realized value, the PIT (share of simulated values ≤ realized) and the 95 % miss.
+- The row also records the forecast's inputs (model, ν, A, B, first-step σ, training sessions),
+  the session's bar count against the calendar's, and the code commit.
+- `revision_S0` flags a difference between the origin close the forecast used and the same bar in
+  the full session. That can only come from the D-017 repair at the truncation edge.
 
-**Reading at 60 rows (pre-registered in D-041).** For each of the 9 cells, the 95 % miss rate is
-tested with Kupiec, with Holm over the 9 cells; the PIT KS is reported as information. The shadow
-log is not RUN-007: RUN-007 is the notebook's walk-forward at 62 sessions (2027-01-20). The shadow
-log reaches 60 rows on 2027-02-26 if no session is lost.
+**Files.**
+- `results/PROD/shadow_log.csv`: one row per ticker and session, versioned.
+- `results/PROD/logs/eod_shadow.log`: every event of every run, with the New York time; versioned.
+- `results/PROD/reports/{T}_{fecha}_shadow_percentiles.csv` and
+  `results/PROD/figures/{T}_{fecha}_shadow_abanico.png`: git-ignored.
 
-**Git.** The daily reports and figures are git-ignored. `shadow_log.csv` and `logs/` are
-versioned, so the record can be audited.
+**Monitor.** `scripts/check_shadow_health.py` reads the files only. It lists every NYSE session from
+2026-12-01 to the last one that has closed and has no row, each with the command to run. It also
+reports the rows towards 60 (the 60th session is 2027-02-26), the last run's log line and the
+sessions accumulated for RUN-007.
+
+**Reading at 60 rows (D-041, unchanged).** For each of the 9 cells, the 95 % miss rate is tested
+with Kupiec, with Holm over the 9 cells; the PIT KS is reported as information. The shadow log is
+not RUN-007: RUN-007 is the notebook's walk-forward at 62 sessions (2027-01-20).
+
+**Future phase: live scheduling (needs a real-time data provider).** v3.10 built a live version:
+a forecast at 09:35 New York time, scoring at 16:05, Windows scheduled tasks and a daily cron log
+(D-041, F-022). It was removed in v3.11 because the database is filled once a day, at night. It can
+be recovered from the tag `v3.10-shadow-production` if a real-time provider is added.

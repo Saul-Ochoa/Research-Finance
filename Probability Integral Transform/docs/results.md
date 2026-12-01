@@ -1573,3 +1573,43 @@ day ends with an `[ERROR]` and no forecast (L-021).
 
 **d) Fixed during the rehearsal.** The code commit `2351e13`, stored in the log, was read back by
 pandas as the number 2.351·10¹⁶. The log is now read with text types, and a unit test covers it.
+
+
+## v3.11 — shadow production as a nightly batch (2026-12-01)
+
+| Item | Setting |
+|------|---------|
+| Code | `src/shadow.py` rewritten for the batch: `eod_shadow`, `estado_shadow`; `scripts/eod_shadow.py`; `scripts/check_shadow_health.py` rewritten |
+| Removed (live scheduling, D-041) | `scripts/shadow_tarea.bat`, `scripts/instalar_tareas_shadow.ps1`, `scripts/update_logs.py`; the `--shadow`, `--esperar-ny` and `--ahora` options of `run_production.py`. They can be recovered from tag `v3.10-shadow-production` |
+| Tests | `python -m pytest tests -q` → 60 passed (`test_shadow.py` rewritten: 4 tests instead of 7) |
+| Pre-registration | D-042, commit `cff63f3`, at 11:51 New York time on 2026-12-01; the database then had no bars of that session |
+
+### F-023 — The nightly shadow run works on real data and cannot see past 09:35
+
+**a) Rehearsal on the session of 2026-11-30** (real PostgreSQL data, output to a scratch folder,
+the start-date check switched off because the session precedes 2026-12-01):
+- **Forecast.** The origin is 09:35, with S0 = 149.15. The fit fell back to GARCH, trained on
+  2026-11-25 and 2026-11-27, with ν = 8.96. The opening layer was A = 2.93, B = 0.283
+  (27 sessions), and the first-step σ was 0.288 %. The session had 390 of 390 bars, and the run
+  took 3.3 s.
+- **Score.** 0 of 9 cells fell outside the 95 % interval. At +30 minutes the PIT was 0.49 for the
+  close, 0.46 for the high and 0.44 for the low. The +5 minute cells were low (PIT 0.14–0.22):
+  the price fell about 0.7 % in the first five minutes after the origin. `revision_S0 = False`.
+
+  This is one illustrative day; the evidence for these intervals is F-017.
+- **The script on the real `results/PROD/`:**
+  - `--date latest` on 2026-12-01 was refused: the last session in the base, 2026-11-30, is before
+    the first shadow session.
+  - A holiday (2026-11-26) printed `[INFO] Mercado cerrado`, exit 0.
+  - The session of 2026-12-01, still open, was refused.
+  - With the clock at 2026-12-01 20:00 and no bars of that day, `--date latest` names the missing
+    session and asks whether the ingestion has finished.
+- **The monitor** reported no closed shadow session yet, 0 of 60 rows (the 60th session is
+  2027-02-26), and 28 of 62 sessions for RUN-007.
+
+**b) No look-ahead in the batch** (`test_flujo_y_sin_look_ahead`). Every price of the session
+after 09:35 was multiplied by 1.01. The simulated paths were identical, and all 9 cells of the
+altered day fell outside the interval, as they should. The same test checks:
+- that the run's simulator inputs and paths equal those of the production tool on data cut at 09:35;
+- that a session already in the log is not scored again;
+- that a commit that looks like a number survives a rewrite of the log.

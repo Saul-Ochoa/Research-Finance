@@ -6,7 +6,7 @@ project builds Monte Carlo OHLC forecasts with an EGARCH model, an intraday open
 Brownian bridge. It then evaluates them with the **Probability Integral Transform (PIT)**: if a
 forecast density is correct, `u = F̂(realized)` is i.i.d. Uniform(0,1).
 
-## Status (2026-12-01, v3.10; last run RUN-006)
+## Status (2026-12-01, v3.11; last run RUN-006)
 
 | Component | State |
 |-----------|-------|
@@ -21,8 +21,8 @@ forecast density is correct, `u = F̂(realized)` is i.i.d. Uniform(0,1).
 | **Realized volatility (M-04)**: EGARCH-X with the Parkinson range (1-step) and **Realized EGARCH** with a measurement equation for the range (1-step and multi-step), with engine, size and oracle controls | ✅ exploratory (D-023, D-028, D-034, D-036; F-015, F-017, F-018, F-020) |
 | **Library in `src/` (G-01)**: the notebook only configures, orchestrates and plots; reproduces RUN-006 byte for byte | ✅ (D-038, F-020 a) |
 | **Production forecast tool**: `scripts/run_production.py`, the validated `t-sinGap` for the next 30 minutes from the terminal; equals the walk-forward on the 25 RUN-006 days to 6e-13 | ✅ (D-040, F-021 b). Only the 95 % close / high / low intervals are validated (L-020) |
-| **Shadow production**: one live forecast per NYSE session at 09:35 NY, scored at 16:05 NY into `results/PROD/shadow_log.csv`; failure log, health check, Windows tasks | ✅ built and rehearsed on real data (D-041, F-022). It needs an intraday PostgreSQL ingestion, which does not exist yet (L-021) |
-| Unit tests (`tests/`, 63, including reduced synthetic gates, the production tool and shadow production) | ✅ |
+| **Shadow production (nightly batch)**: every NYSE session from 2026-12-01 is forecast from the 09:35 bar and scored at h = 5, 15, 30 into `results/PROD/shadow_log.csv`, by hand after the night's ingestion; a monitor lists the sessions without their row | ✅ built and rehearsed on real data (D-042, F-023). Live scheduling (D-041) is a future phase that needs a real-time data provider |
+| Unit tests (`tests/`, 60, including reduced synthetic gates, the production tool and shadow production) | ✅ |
 | CRPS, pinball, benchmarks beyond constant σ, Berkowitz | *(planned)* |
 
 **Bottom line.**
@@ -52,10 +52,10 @@ forecast density is correct, `u = F̂(realized)` is i.i.d. Uniform(0,1).
 - **Production can be run from the terminal** (D-040). The tool is the validated walk-forward
   model, input for input (F-021 b). It forecasts volatility, not direction, and is only as live
   as the database (L-020).
-- **Shadow production is built (D-041).** Every session it forecasts live at 09:35 NY and is
-  scored at 16:05 NY. It starts producing rows once the database is loaded during the session; today it is loaded
-  once a day, at night (F-022, L-021). It reaches 60 rows about 2027-02-26; RUN-007 (62 sessions) is
-  due 2027-01-20.
+- **Shadow production runs as a nightly batch (D-042).** Each session from 2026-12-01 is
+  forecast from 09:35, with only the bars up to 09:35, and scored against the rest of the session,
+  by hand after the night's ingestion (F-023). It reaches 60 rows on 2027-02-26 if no session is
+  left out; RUN-007 (62 sessions) is due 2027-01-20.
 
 ## Method in one paragraph
 
@@ -90,11 +90,11 @@ they are and G-07 reports it as a known event (D-037).
 
 | File | Contents |
 |------|----------|
-| [docs/methodology.md](docs/methodology.md) | What the notebook, the production tool and shadow production do (v3.10), step by step |
+| [docs/methodology.md](docs/methodology.md) | What the notebook, the production tool and shadow production do (v3.11), step by step |
 | [docs/model_review.md](docs/model_review.md) | Defects R-01…R-15 of the original notebook, with evidence and fixes |
 | [docs/improvement_roadmap.md](docs/improvement_roadmap.md) | Prioritized improvements, what is done, references |
-| [docs/results.md](docs/results.md) | Run log and findings F-001…F-022 |
-| [docs/decisions.md](docs/decisions.md) | Design decisions D-001…D-041 (append-only) |
+| [docs/results.md](docs/results.md) | Run log and findings F-001…F-023 |
+| [docs/decisions.md](docs/decisions.md) | Design decisions D-001…D-042 (append-only) |
 | [docs/limitations.md](docs/limitations.md) | What the study cannot claim, L-001…L-021 |
 
 ## Repository layout
@@ -117,14 +117,12 @@ Probability Integral Transform/
 │   ├── walkforward.py          # walk-forward driver
 │   ├── gate.py                 # GATE-MS: 10-seed 1-step checks and their stop rule (D-039)
 │   ├── production.py           # production forecast: origin, fit, simulation, tables, fan chart (D-040)
-│   ├── shadow.py               # shadow production: live forecast, end-of-day scoring, health (D-041)
+│   ├── shadow.py               # shadow production: nightly forecast from 09:35, scoring, monitor (D-042)
 │   └── data_quality.py         # G-07: NYSE calendar and per-session checks (pure functions)
 ├── scripts/
-│   ├── run_production.py       # production forecast CLI (D-040); --shadow for the scheduled forecast (D-041)
-│   ├── update_logs.py          # end-of-day scoring into results/PROD/shadow_log.csv (D-041)
-│   ├── check_shadow_health.py  # quick health check of shadow production
-│   ├── shadow_tarea.bat        # scheduled-task wrapper: daily cron log in results/PROD/logs/
-│   ├── instalar_tareas_shadow.ps1  # registers the two Windows tasks (09:35 and 16:05 NY)
+│   ├── run_production.py       # production forecast CLI (D-040)
+│   ├── eod_shadow.py           # nightly shadow run: forecast from 09:35 and score one session (D-042)
+│   ├── check_shadow_health.py  # lists the sessions without their shadow row
 │   ├── d040_aceptacion_real.py # D-040 acceptance: the tool vs RUN-006's t-sinGap log, 25 days
 │   ├── check_data_quality.py   # G-07 CLI: all tickers, log + per-day CSV, exit code 1 on errors
 │   ├── m04_potencia_regarch.py # synthetic power study of the D-028 rule (multi-seed)
@@ -142,7 +140,7 @@ Probability Integral Transform/
 │   ├── D040-produccion/        # the tool's real-data acceptance (F-021 b)
 │   └── PROD/
 │       ├── shadow_log.csv      # one scored shadow forecast per session (versioned)
-│       ├── logs/               # shadow_errors.log, cron_YYYY-MM-DD.log (versioned)
+│       ├── logs/               # eod_shadow.log: every event of every run (versioned)
 │       ├── reports/            # daily percentiles, simulations, inputs (git-ignored)
 │       └── figures/            # daily fan charts (git-ignored)
 ├── tests/                      # pytest: bridge, simulators, opening layer, data quality, M-04, Realized EGARCH, synthetic gates
@@ -159,7 +157,7 @@ volume`).
 
 ```
 python scripts/check_data_quality.py          # data-quality check, every ticker, up to the last completed session
-python -m pytest tests -q                     # 63 unit tests incl. reduced synthetic gates, no database
+python -m pytest tests -q                     # 60 unit tests incl. reduced synthetic gates, no database
 ```
 
 ### Production forecast (D-040)
@@ -196,28 +194,30 @@ walk-forward variants). Change `TICKER`, `RUN_ID`, `FECHA_FIN` and the other con
 configuration cell. The notebook stops if the data-quality check finds an error or the synthetic
 gate fails.
 
-### Shadow production (D-041)
+### Shadow production, nightly batch (D-042)
 
+```bash
+# After the Yahoo Finance ingestion into PostgreSQL finishes at night:
+python scripts/eod_shadow.py --ticker NVDA --date latest
+python scripts/eod_shadow.py --ticker NVDA --date 2026-12-02     # a session that was missed
+python scripts/check_shadow_health.py                           # sessions still without their row
 ```
-powershell -ExecutionPolicy Bypass -File scripts\instalar_tareas_shadow.ps1   # once: registers the two tasks
-python scripts/check_shadow_health.py                                          # any time: is everything fine?
-```
 
-The two tasks run Monday to Friday through `scripts/shadow_tarea.bat`. Each appends stdout and stderr
-to `results/PROD/logs/cron_YYYY-MM-DD.log`:
+`eod_shadow.py` checks the session: NYSE calendar, closed, on or after 2026-12-01, bars from 09:30 to
+10:05 in PostgreSQL. With `--date latest`, it also checks that the night's ingestion has finished.
+It then forecasts the session from the 09:35 bar, with the production model and only the bars up
+to 09:35, and scores h = 5, 15, 30 for the close and the bar's high and low: percentiles, realized
+value, PIT and the 95 % miss.
 
-| New York time | Command | What it does |
-|---------------|---------|--------------|
-| 09:35 | `python scripts/run_production.py --ticker NVDA --date latest --shadow` | Today's live forecast, saved for scoring |
-| 16:05 | `python scripts/update_logs.py` | Scores every pending forecast against PostgreSQL into `results/PROD/shadow_log.csv` |
+- **Output.** One row goes to `results/PROD/shadow_log.csv`. A session already there is not scored
+  again.
+- **Log.** Every event is written to `results/PROD/logs/eod_shadow.log`.
+- **Holidays.** On a holiday the script prints `[INFO] Mercado cerrado`.
+- **Monitor.** `check_shadow_health.py` warns "⚠️ Falta la evaluación del día X" with the command
+  for each session that has none.
 
-- **Holidays.** On NYSE holidays both print `[INFO] Mercado cerrado` and exit 0.
-- **Errors.** Missing bars or a missing forecast are written as `[ERROR]` to
-  `results/PROD/logs/shadow_errors.log`.
-- **Local time.** The tasks start one hour early on this machine's clock and wait for the New York
-  time, so the US daylight-saving change needs no edit.
-- **Data.** The forecast reads PostgreSQL only, so the ingestion must store today's closed bars by
-  about 09:45 NY (L-021).
+*Future phase:* scheduled live runs at 09:35 and 16:05 New York time need a real-time data
+provider. The v3.10 version is under tag `v3.10-shadow-production`.
 
 **Security.** The PostgreSQL credentials were rotated on 2026-11-27 (D-021). `.env` is never
 versioned (D-018).

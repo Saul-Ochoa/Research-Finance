@@ -1,15 +1,17 @@
-"""Shadow production (D-041): one live forecast per NYSE session, scored once the realized bars are in the
-database, and the files that let the user audit both.
+"""Shadow production, nightly batch (D-042; scoring as in D-041).
+
+After the night's ingestion, `eod_shadow` takes one finished NYSE session, forecasts it from the fixed 09:35
+origin bar with the production model (D-040: the bars after the origin are dropped before anything else), scores
+the forecast at h = 5, 15, 30 against the session's bars, and appends one row to the shadow log.
 
 Layout under the output folder `out` (default results/PROD):
-    reports/   {T}_{fecha}_shadow_percentiles.csv, _shadow_sims.npz, _shadow_meta.json   (git-ignored)
-    figures/   {T}_{fecha}_shadow_abanico.png                                             (git-ignored)
-    logs/      shadow_errors.log, cron_{fecha}.log                                         (versioned)
-    shadow_log.csv                                                                         (versioned)
-Manual runs of the tool (no --shadow) write {T}_{fecha}_{HHMM}_* files to the same reports/ and figures/."""
-import json
+    reports/   {T}_{fecha}_shadow_percentiles.csv          (git-ignored)
+    figures/   {T}_{fecha}_shadow_abanico.png              (git-ignored)
+    logs/      eod_shadow.log: one line per event of every run   (versioned)
+    shadow_log.csv: one scored forecast per ticker and session   (versioned)
+Manual runs of the production tool write {T}_{fecha}_{HHMM}_* files to the same reports/ and figures/."""
 import subprocess
-import time as _time
+from datetime import date, datetime
 from pathlib import Path
 
 import numpy as np
@@ -20,24 +22,23 @@ from .data_quality import CALENDARIO_HASTA, TZ, es_sesion, sesiones_nyse, ultima
 from .production import (LIMPIEZA_PRODUCCION, ErrorProduccion, grafico_abanico, pronosticar,
                          tabla_percentiles)
 
+SHADOW_INICIO = date(2026, 12, 1)    # first shadow session (D-042)
+HORA_ORIGEN_SHADOW = "09:35"         # fixed origin bar (D-042)
 HORIZONTES_SHADOW = (5, 15, 30)
 SERIES_SHADOW = ("close", "high", "low")
 CUANTILES_SHADOW = {"p2_5": 0.025, "p5": 0.05, "p50": 0.5, "p95": 0.95, "p97_5": 0.975}
-ESPERA_DATOS_MIN = 10            # retry window for today's first bars (D-041)
-ESPERA_CADA_S = 60
-SESIONES_PENDIENTE_ERROR = 3     # a forecast still unscored after this many sessions is an error
-META_SHADOW = 60                 # rows of the pre-registered reading
+META_SHADOW = 60                     # rows of the pre-registered reading (D-041)
 
 
 class ErrorShadow(RuntimeError):
-    """The shadow forecast or its scoring cannot be done (the message says why)."""
+    """The session cannot be forecast and scored yet (the message says why)."""
 
 
 # ---------------------------------------------------------------- files and log
-def rutas(out):
+def rutas(out=None):
     out = ROOT / "results" / "PROD" if out is None else Path(out)
     r = {"out": out, "figures": out / "figures", "reports": out / "reports", "logs": out / "logs",
-         "shadow_log": out / "shadow_log.csv", "errores": out / "logs" / "shadow_errors.log"}
+         "shadow_log": out / "shadow_log.csv", "corridas": out / "logs" / "eod_shadow.log"}
     for k in ("figures", "reports", "logs"):
         r[k].mkdir(parents=True, exist_ok=True)
     return r
@@ -48,29 +49,12 @@ def ahora_ny(ahora=None):
 
 
 def registrar(out, nivel, mensaje, ahora=None):
-    """Prints `[nivel] mensaje` (stdout goes to the daily cron log); ERROR and WARN lines are also appended
-    to logs/shadow_errors.log with the New York time."""
+    """Prints `[nivel] mensaje` and appends it, with the New York time, to logs/eod_shadow.log."""
     linea = f"[{nivel}] {mensaje}"
     print(linea, flush=True)
-    if nivel in ("ERROR", "WARN"):
-        with open(rutas(out)["errores"], "a", encoding="utf-8") as f:
-            f.write(f"{ahora_ny(ahora):%Y-%m-%d %H:%M:%S} NY {linea}\n")
+    with open(rutas(out)["corridas"], "a", encoding="utf-8") as f:
+        f.write(f"{ahora_ny(ahora):%Y-%m-%d %H:%M:%S} NY {linea}\n")
     return linea
-
-
-def esperar_hasta_ny(hhmm, ahora=None, max_horas=3.0, dormir=_time.sleep):
-    """Sleeps until HH:MM New York time if that is later today and less than `max_horas` away. The scheduled
-    tasks start one hour early and wait here, so they run at the same New York time with or without US daylight
-    saving (the machine's clock does not change). Returns the seconds waited."""
-    a = ahora_ny(ahora)
-    hh, mm = (int(v) for v in hhmm.split(":"))
-    objetivo = a.normalize() + pd.Timedelta(hours=hh, minutes=mm)
-    espera = (objetivo - a).total_seconds()
-    if 0 < espera <= max_horas * 3600:
-        print(f"[INFO] esperando hasta las {hhmm} NY ({espera / 60:.0f} min)", flush=True)
-        dormir(espera)
-        return espera
-    return 0.0
 
 
 def version_codigo():
@@ -81,97 +65,15 @@ def version_codigo():
         return "desconocida"
 
 
-def _base(ticker, fecha):
-    return f"{ticker}_{fecha}_shadow"
-
-
-def archivos_shadow(out, ticker, fecha):
-    r, b = rutas(out), _base(ticker, fecha)
-    return {"percentiles": r["reports"] / f"{b}_percentiles.csv", "sims": r["reports"] / f"{b}_sims.npz",
-            "meta": r["reports"] / f"{b}_meta.json", "figura": r["figures"] / f"{b}_abanico.png"}
-
-
-def solo_barras_cerradas(df_raw, ahora):
-    """Bars whose minute has ended at `ahora`: a bar stamped t covers [t, t + 1 min)."""
-    return df_raw[df_raw.index + pd.Timedelta(minutes=1) <= ahora_ny(ahora)]
-
-
-# ---------------------------------------------------------------- forecast (09:35 NY)
-def pronostico_shadow(ticker, out=None, ahora=None, df_raw=None, seed=42, n_sim=10_000, cargar=cargar_barras,
-                      espera_min=ESPERA_DATOS_MIN, cada_s=ESPERA_CADA_S, dormir=_time.sleep):
-    """D-041 live forecast for today's session. Returns {"estado": "cerrado" | "ya_existe" | "ok", ...}.
-    Raises ErrorShadow (after logging it) when there are no bars of today or the forecast cannot be made.
-    `df_raw` / `cargar` / `ahora` / `dormir` let tests and rehearsals run it on fixed data and a fixed clock."""
-    a0 = ahora_ny(ahora)
-    d = a0.date()
-    if not es_sesion(d):
-        registrar(out, "INFO", f"Mercado cerrado: {d} no es sesión NYSE. Sin pronóstico shadow.", a0)
-        return {"estado": "cerrado", "fecha": d}
-    arch = archivos_shadow(out, ticker, d)
-    if arch["meta"].exists():
-        registrar(out, "INFO", f"ya existe el pronóstico shadow de {ticker} {d}; no se reemplaza (D-041).", a0)
-        return {"estado": "ya_existe", "fecha": d, "archivos": arch}
-
-    t_ini = _time.monotonic()
-    intento = 0
-    while True:
-        a = a0 if ahora is not None else ahora_ny()
-        datos = solo_barras_cerradas(df_raw if df_raw is not None else cargar(ticker), a)
-        hoy = datos.between_time("09:30", "15:59")
-        hoy = hoy[np.asarray(hoy.index.date) == d]
-        if len(hoy) or ahora is not None or (_time.monotonic() - t_ini) >= espera_min * 60:
-            break
-        intento += 1
-        print(f"[INFO] la base aún no tiene barras de {ticker} {d}; reintento {intento} en {cada_s} s", flush=True)
-        dormir(cada_s)
-    if not len(hoy):
-        registrar(out, "ERROR", f"{ticker} {d}: la base PostgreSQL no tiene barras cerradas de la sesión de hoy a "
-                                f"las {a:%H:%M} NY (tras {(_time.monotonic() - t_ini) / 60:.0f} min de espera). "
-                                "Sin pronóstico shadow hoy; "
-                                "revise la ingesta.", a)
-        raise ErrorShadow(f"sin barras de {d}")
-    try:
-        pr = pronosticar(df_raw=datos, ticker=ticker, fecha=d, hora="auto", seed=seed, ahora=a, n_sim=n_sim)
-    except ErrorProduccion as e:
-        registrar(out, "ERROR", f"{ticker} {d}: el pronóstico shadow falló: {e}", a)
-        raise ErrorShadow(str(e)) from e
-    if not pr["en_vivo"]:
-        registrar(out, "ERROR", f"{ticker} {d}: la sesión ya no está en curso a las {a:%H:%M} NY (origen "
-                                f"{pr['ts_origen']:%H:%M}); un pronóstico shadow tiene que ser en vivo.", a)
-        raise ErrorShadow("no en vivo")
-
-    tabla_percentiles(pr).to_csv(arch["percentiles"], index=False)
-    sims = {f"{s}_h{h:02d}": pr[s][:, h - 1] for s in SERIES_SHADOW for h in HORIZONTES_SHADOW if h <= pr["H"]}
-    np.savez_compressed(arch["sims"], **sims)
-    meta = {"ticker": ticker, "fecha": str(d), "ts_origen": pr["ts_origen"].isoformat(),
-            "ts_pronostico": a.isoformat(), "retraso_origen_s": round((a - pr["ts_origen"]).total_seconds() - 60, 1),
-            "S0": pr["S0"], "H": int(pr["H"]), "modelo": pr["modelo"], "params": pr["params"], "A": pr["A"],
-            "B": pr["B"], "sigma_1": float(np.sqrt(pr["sigma2_1"])), "dias_train": [str(x) for x in pr["dias_train"]],
-            "n_dias_capa": pr["n_dias_capa"], "n_sim": pr["n_sim"], "seed": seed,
-            "n_errores_dq": pr["n_errores_dq"], "ticks_reparados": pr["ticks_reparados"],
-            "barras_hoy": int(len(hoy)), "version": version_codigo()}
-    arch["meta"].write_text(json.dumps(meta, indent=1, default=float), encoding="utf-8")
-    grafico_abanico(pr, arch["figura"])
-    registrar(out, "OK", f"pronóstico shadow {ticker} {d}, origen {pr['ts_origen']:%H:%M}, S0 = {pr['S0']:.2f}, "
-                         f"{pr['modelo']}, retraso del origen {meta['retraso_origen_s']:.0f} s", a)
-    return {"estado": "ok", "fecha": d, "pr": pr, "meta": meta, "archivos": arch}
-
-
-# ---------------------------------------------------------------- scoring (16:05 NY)
-def _leer_log(ruta):
-    return (pd.read_csv(ruta, dtype={"fecha": str, "ticker": str, "version": str}) if ruta.exists()
+def leer_shadow_log(ruta):
+    return (pd.read_csv(ruta, dtype={"fecha": str, "ticker": str, "version": str}) if Path(ruta).exists()
             else pd.DataFrame())                                 # str: a commit such as 2351e13 is not a number
 
 
-def pronosticos_shadow(out=None):
-    """Metadata of every saved shadow forecast, sorted by date."""
-    metas = [json.loads(p.read_text(encoding="utf-8")) for p in sorted(rutas(out)["reports"].glob("*_shadow_meta.json"))]
-    return sorted(metas, key=lambda m: (m["fecha"], m["ticker"]))
-
-
+# ---------------------------------------------------------------- scoring
 def fila_shadow(meta, sims, sesion, ahora):
     """The shadow-log row of one forecast. `sesion`: the day's bars after the D-017 repair (index NY time).
-    Returns None if a scored bar (origin or h ≤ H) is not in the data yet."""
+    Returns None if a scored bar (origin or h ≤ H) is not in the data."""
     ts0 = pd.Timestamp(meta["ts_origen"]).tz_convert(TZ)
     if ts0 not in sesion.index:
         return None
@@ -199,105 +101,110 @@ def fila_shadow(meta, sims, sesion, ahora):
     return fila
 
 
-def evaluar_pendientes(out=None, ahora=None, cargar=cargar_barras):
-    """Scores every shadow forecast that has no row in shadow_log.csv yet, with the realized bars now in the
-    database. Returns {"nuevas": [...], "pendientes": [...], "errores": [...]} (dates)."""
-    r = rutas(out)
+# ---------------------------------------------------------------- the nightly run
+def eod_shadow(ticker, fecha="latest", out=None, ahora=None, df_raw=None, cargar=cargar_barras, seed=42,
+               n_sim=10_000, inicio=SHADOW_INICIO):
+    """D-042: forecast one finished session from the 09:35 bar and score it. Returns {"estado": "cerrado" |
+    "ya_evaluado" | "ok", ...}; raises ErrorShadow (after logging it) when the session cannot be done yet.
+    `df_raw` / `cargar` / `ahora` / `inicio` let tests and rehearsals run it on fixed data and a fixed clock."""
     a = ahora_ny(ahora)
-    log = _leer_log(r["shadow_log"])
-    hechos = set(zip(log["ticker"], log["fecha"])) if len(log) else set()
-    res = {"nuevas": [], "pendientes": [], "errores": []}
-    cache = {}
-    for meta in pronosticos_shadow(out):
-        clave = (meta["ticker"], meta["fecha"])
-        if clave in hechos:
-            continue
-        d = pd.Timestamp(meta["fecha"]).date()
-        if meta["ticker"] not in cache:
-            cache[meta["ticker"]] = cargar(meta["ticker"])
-        datos = solo_barras_cerradas(cache[meta["ticker"]], a)
-        datos = datos[np.asarray(datos.index.date) <= d]
-        limpio, _, _ = preparar_barras(datos, LIMPIEZA_PRODUCCION["umbral_tick_pct"],
-                                       LIMPIEZA_PRODUCCION["ventana_tick"],
-                                       LIMPIEZA_PRODUCCION["factor_volumen"] if "volume" in datos else None)
-        sesion = limpio[np.asarray(limpio.index.date) == d]
-        with np.load(archivos_shadow(out, *clave)["sims"]) as z:
-            fila = fila_shadow(meta, {k: z[k] for k in z.files}, sesion, a)
-        if fila is None:
-            n_ses = len(sesiones_nyse(d, a.date())) - 1          # sessions since the forecast's
-            if n_ses >= SESIONES_PENDIENTE_ERROR:
-                registrar(out, "ERROR", f"{clave[0]} {d}: tras {n_ses} sesiones la base todavía no tiene las barras "
-                                        "realizadas del pronóstico shadow; revise la ingesta.", a)
-                res["errores"].append(d)
-            else:
-                registrar(out, "INFO", f"{clave[0]} {d}: faltan barras realizadas en la base; queda pendiente.", a)
-                res["pendientes"].append(d)
-            continue
-        if fila["revision_S0"]:
-            registrar(out, "WARN", f"{clave[0]} {d}: el close de la barra de origen cambió en la base "
-                                   f"({fila['S0']:.4f} → {fila['S0_base']:.4f}); ¿la ingesta insertó una barra en curso?", a)
-        log = pd.concat([log, pd.DataFrame([fila])], ignore_index=True)
-        res["nuevas"].append(d)
-        fallos = [f"h{h}/{s}" for h in HORIZONTES_SHADOW for s in SERIES_SHADOW if fila.get(f"h{h:02d}_{s}_fuera95")]
-        registrar(out, "OK", f"{clave[0]} {d} evaluado: fuera del IC 95 % en {len(fallos)} de 9 "
-                             f"({', '.join(fallos) or 'ninguno'}).", a)
-    if res["nuevas"]:
-        log.sort_values(["fecha", "ticker"]).to_csv(r["shadow_log"], index=False)
-    return res
+    if df_raw is None:
+        df_raw = cargar(ticker)
+    reg = df_raw.between_time("09:30", "15:59")
+    fechas = np.asarray(reg.index.date)
+    d = fechas.max() if str(fecha) == "latest" else pd.Timestamp(fecha).date()
 
+    def error(msg):
+        registrar(out, "ERROR", f"{ticker} {d}: {msg}", a)
+        return ErrorShadow(msg)
 
-def cierre_del_dia(ticker, out=None, ahora=None, cargar=cargar_barras):
-    """The 16:05 job (D-041): market-closed check, today's forecast check, then scoring of everything pending.
-    Returns the exit code (0 ok / closed, 1 if an ERROR was logged)."""
-    a = ahora_ny(ahora)
-    d = a.date()
     if not es_sesion(d):
-        registrar(out, "INFO", f"Mercado cerrado: {d} no es sesión NYSE. Nada que evaluar.", a)
-        return 0
-    codigo = 0
-    if not archivos_shadow(out, ticker, d)["percentiles"].exists():
-        registrar(out, "ERROR", f"{ticker} {d}: no existe el pronóstico shadow de hoy (run_production.py --shadow "
-                                "falló o no se ejecutó).", a)
-        codigo = 1
-    res = evaluar_pendientes(out, a, cargar)
-    if res["errores"]:
-        codigo = 1
-    if not res["nuevas"] and not res["pendientes"] and not res["errores"] and codigo == 0:
-        registrar(out, "INFO", "no hay pronósticos pendientes de evaluar.", a)
-    return codigo
+        registrar(out, "INFO", f"Mercado cerrado: {d} no es sesión NYSE. Nada que pronosticar.", a)
+        return {"estado": "cerrado", "fecha": d}
+    esperada = ultima_sesion_completa(a)
+    if str(fecha) == "latest" and d < esperada:
+        raise error(f"la base termina en {d}, pero la sesión del {esperada} ya cerró y no está en PostgreSQL; "
+                    "¿terminó la ingesta de la noche?")
+    if inicio is not None and d < inicio:
+        raise error(f"es anterior a la primera sesión del shadow ({inicio}, D-042).")
+    n_esp = int(sesiones_nyse(d, d)["barras_esperadas"].iloc[0])
+    inicio_ses = pd.Timestamp(datetime.combine(d, datetime.min.time()), tz=TZ) + pd.Timedelta(hours=9, minutes=30)
+    if a < inicio_ses + pd.Timedelta(minutes=n_esp):
+        raise error("la sesión aún no termina; el shadow se corre de noche, después de la ingesta (D-042).")
+    log = leer_shadow_log(rutas(out)["shadow_log"])
+    if len(log) and ((log["ticker"] == ticker) & (log["fecha"] == str(d))).any():
+        registrar(out, "INFO", f"{ticker} {d} ya está en shadow_log.csv; no se vuelve a evaluar (D-042).", a)
+        return {"estado": "ya_evaluado", "fecha": d}
+
+    hh, mm = (int(v) for v in HORA_ORIGEN_SHADOW.split(":"))
+    ts0 = inicio_ses + pd.Timedelta(hours=hh - 9, minutes=mm - 30)
+    necesarias = pd.date_range(inicio_ses, ts0 + pd.Timedelta(minutes=max(HORIZONTES_SHADOW)), freq="min")
+    dia = reg[fechas == d]
+    faltan = necesarias.difference(dia.index)
+    if len(faltan):
+        raise error(f"faltan {len(faltan)} barras entre las 09:30 y las {necesarias[-1]:%H:%M} en PostgreSQL "
+                    f"(la primera: {faltan[0]:%H:%M}); ¿terminó la ingesta de la noche?")
+    if len(dia) < n_esp:
+        registrar(out, "WARN", f"{ticker} {d}: la sesión tiene {len(dia)} de {n_esp} barras; el shadow solo usa "
+                               "las de 09:30 a 10:05.", a)
+
+    try:
+        pr = pronosticar(df_raw=df_raw, ticker=ticker, fecha=d, hora=HORA_ORIGEN_SHADOW, seed=seed, n_sim=n_sim,
+                         ahora=a)
+    except ErrorProduccion as e:
+        raise error(f"el pronóstico falló: {e}") from e
+
+    hasta_d = df_raw[np.asarray(df_raw.index.date) <= d]
+    limpio, _, _ = preparar_barras(hasta_d, LIMPIEZA_PRODUCCION["umbral_tick_pct"], LIMPIEZA_PRODUCCION["ventana_tick"],
+                                   LIMPIEZA_PRODUCCION["factor_volumen"] if "volume" in hasta_d else None)
+    sesion = limpio[np.asarray(limpio.index.date) == d]
+    sims = {f"{s}_h{h:02d}": pr[s][:, h - 1] for s in SERIES_SHADOW for h in HORIZONTES_SHADOW if h <= pr["H"]}
+    meta = {"ticker": ticker, "fecha": str(d), "ts_origen": pr["ts_origen"].isoformat(),
+            "ts_pronostico": a.isoformat(), "S0": pr["S0"], "H": int(pr["H"]), "modelo": pr["modelo"],
+            "params": pr["params"], "A": pr["A"], "B": pr["B"], "sigma_1": float(np.sqrt(pr["sigma2_1"])),
+            "n_sim": pr["n_sim"], "seed": seed, "version": version_codigo()}
+    fila = fila_shadow(meta, sims, sesion, a)
+    if fila is None:                                             # cannot happen after the bar check above
+        raise error("faltan barras realizadas tras la limpieza D-017.")
+    fila.update({"barras_dia": int(len(dia)), "barras_esperadas": n_esp,
+                 "dias_train": " ".join(str(x) for x in pr["dias_train"]), "n_dias_capa": pr["n_dias_capa"],
+                 "n_errores_dq": pr["n_errores_dq"], "ticks_reparados": pr["ticks_reparados"]})
+    if fila["revision_S0"]:
+        registrar(out, "WARN", f"{ticker} {d}: el close de la barra de origen difiere entre el pronóstico "
+                               f"({fila['S0']:.4f}) y la sesión completa ({fila['S0_base']:.4f}).", a)
+
+    r = rutas(out)
+    tabla = tabla_percentiles(pr)
+    tabla.to_csv(r["reports"] / f"{ticker}_{d}_shadow_percentiles.csv", index=False)
+    grafico_abanico(pr, r["figures"] / f"{ticker}_{d}_shadow_abanico.png")
+    log = pd.concat([log, pd.DataFrame([fila])], ignore_index=True)
+    log.sort_values(["fecha", "ticker"]).to_csv(r["shadow_log"], index=False)
+    fallos = [f"h{h}/{s}" for h in HORIZONTES_SHADOW for s in SERIES_SHADOW if fila.get(f"h{h:02d}_{s}_fuera95")]
+    registrar(out, "OK", f"{ticker} {d}: origen {pr['ts_origen']:%H:%M}, S0 = {pr['S0']:.2f}, {pr['modelo']}; "
+                         f"fuera del IC 95 % en {len(fallos)} de 9 ({', '.join(fallos) or 'ninguno'}).", a)
+    return {"estado": "ok", "fecha": d, "fila": fila, "pr": pr, "tabla": tabla}
 
 
 # ---------------------------------------------------------------- health
-def estado_shadow(out=None, ahora=None, inicio_run007="2026-10-21", sesiones_run007=62):
-    """What check_shadow_health.py prints: last successful forecast, errors, rows and the way to 60."""
+def estado_shadow(out=None, ahora=None, ticker="NVDA", inicio=SHADOW_INICIO, inicio_run007="2026-10-21",
+                  sesiones_run007=62):
+    """What check_shadow_health.py prints: rows, sessions without a row, the way to 60, RUN-007."""
     r = rutas(out)
     a = ahora_ny(ahora)
-    hoy = a.date()
-    metas = pronosticos_shadow(out)
-    log = _leer_log(r["shadow_log"])
-    ultimo = pd.Timestamp(metas[-1]["fecha"]).date() if metas else None
-    errores = (r["errores"].read_text(encoding="utf-8").splitlines() if r["errores"].exists() else [])
-    errores = [x for x in errores if "[ERROR]" in x]
-    hace7 = (a - pd.Timedelta(days=7)).strftime("%Y-%m-%d")
-    n = len(log)
-    hechos = set(zip(log["ticker"], log["fecha"])) if n else set()
-    hoy_hecho = any(m["fecha"] == str(hoy) for m in metas)
-    hoy_cuenta = es_sesion(hoy) and not hoy_hecho and a.time() < pd.Timestamp("16:00").time()
-    desde = hoy if hoy_cuenta else hoy + pd.Timedelta(days=1)    # today counts while its forecast can be made
-    futuras = sesiones_nyse(desde, CALENDARIO_HASTA).index   # the built-in calendar ends 2027-12-31
-    pendientes = [m["fecha"] for m in metas if (m["ticker"], m["fecha"]) not in hechos]
-    faltan_pron = META_SHADOW - n - len(pendientes)         # forecasts still to be made, one per future session
-    corridas = len(sesiones_nyse(inicio_run007, ultima_sesion_completa(a)))   # completed sessions only
-    out_ = {"hoy": hoy, "ultimo": ultimo,
-            "dias_desde_ultimo": None if ultimo is None else (hoy - ultimo).days,
-            "sesiones_desde_ultimo": None if ultimo is None else len(sesiones_nyse(ultimo, hoy)) - 1,
-            "n_pronosticos": len(metas), "pendientes": pendientes,
-            "n_errores": len(errores), "errores_7d": [x for x in errores if x[:10] >= hace7], "ultimos_errores": errores[-3:],
-            "filas": n, "faltan": max(META_SHADOW - n, 0),
-            "fecha_meta": (None if faltan_pron <= 0 else str(futuras[faltan_pron - 1]) if faltan_pron <= len(futuras)
-                           else f"después de {CALENDARIO_HASTA}"),
-            "sesiones_run007": corridas, "sesiones_run007_meta": sesiones_run007}
-    if n:
+    ultima = ultima_sesion_completa(a)
+    log = leer_shadow_log(r["shadow_log"])
+    log = log[log["ticker"] == ticker] if len(log) else log
+    hechas = set(log["fecha"]) if len(log) else set()
+    pasadas = [str(s) for s in sesiones_nyse(inicio, ultima).index] if ultima >= inicio else []
+    corridas = (r["corridas"].read_text(encoding="utf-8").splitlines() if r["corridas"].exists() else [])
+    calendario = sesiones_nyse(inicio, CALENDARIO_HASTA).index
+    e = {"hoy": a.date(), "ultima_sesion": ultima, "sesiones_pasadas": len(pasadas),
+         "faltantes": [s for s in pasadas if s not in hechas], "filas": len(log),
+         "faltan": max(META_SHADOW - len(log), 0),
+         "fecha_meta": str(calendario[META_SHADOW - 1]) if len(calendario) >= META_SHADOW else None,
+         "ultima_evaluada": max(hechas) if hechas else None, "ultimo_registro": corridas[-1] if corridas else None,
+         "sesiones_run007": len(sesiones_nyse(inicio_run007, ultima)), "sesiones_run007_meta": sesiones_run007}
+    if len(log):
         cols = [c for c in log.columns if c.endswith("fuera95")]
-        out_["tasa_fuera95"] = float(log[cols].astype(bool).to_numpy().mean())
-    return out_
+        e["tasa_fuera95"] = float(log[cols].astype(bool).to_numpy().mean())
+    return e

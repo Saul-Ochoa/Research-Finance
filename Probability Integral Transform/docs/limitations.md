@@ -188,3 +188,20 @@ on.** D-041 reads PostgreSQL only.
 
   The reading can catch a gross failure only. The three horizons of a day share an origin, so
   its cells are not independent.
+
+**L-021 follow-up (2026-12-01, v3.11): shadow production is now a nightly batch (D-042).** The limits
+tied to the intraday ingestion and the scheduled tasks no longer apply: the retry window,
+forming bars, varying origins, the machine being on at 09:35. These replace them:
+- **Not prospective in time.** The forecast is made at night, when the session's bars are already
+  in the database. That it is out of sample rests on two things:
+  - the truncation at 09:35, which is tested (F-023 b);
+  - the frozen model, configuration and seed.
+  The commit in each row shows which code made it, but nothing stops a run with other code. The
+  protection is procedural: the log is append-only and the first row stands.
+- **Sessions are missed when no one runs the script.** A missed session can be run on any later
+  night, with the same result, since it uses only bars up to 09:35. The monitor lists the sessions
+  without a row.
+- **Vendor revisions.** The bars are Yahoo's consolidated ones as ingested at night. A forecast and
+  its score use the same stored bars, so a vendor revision before the ingestion is invisible.
+- **The reading at 60 rows stays weak** (L-021): a cell that misses 15 % of the time is flagged
+  only about half the time.
