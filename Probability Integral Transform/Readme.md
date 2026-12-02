@@ -6,7 +6,7 @@ project builds Monte Carlo OHLC forecasts with an EGARCH model, an intraday open
 Brownian bridge. It then evaluates them with the **Probability Integral Transform (PIT)**: if a
 forecast density is correct, `u = F̂(realized)` is i.i.d. Uniform(0,1).
 
-## Status (2026-12-01, v3.11; last run RUN-006)
+## Status (2026-12-02, v3.11.1; last run RUN-006)
 
 | Component | State |
 |-----------|-------|
@@ -102,6 +102,8 @@ they are and G-07 reports it as a known event (D-037).
 ```
 Probability Integral Transform/
 ├── Readme.md
+├── Ejecutar_Shadow.bat         # nightly one-click launcher: eod_shadow.py + check_shadow_health.py (v3.11.1)
+├── Ejecutar_Shadow.ps1         # the same in PowerShell, with errors shown in red
 ├── .gitignore                  # blocks .env, keys, raw data, logs/; re-includes results/ tables and figures
 ├── .env                        # DB credentials (git-ignored, never commit)
 ├── notebooks/
@@ -215,6 +217,29 @@ value, PIT and the 95 % miss.
 - **Holidays.** On a holiday the script prints `[INFO] Mercado cerrado`.
 - **Monitor.** `check_shadow_health.py` warns "⚠️ Falta la evaluación del día X" with the command
   for each session that has none.
+
+### Ejecución Diaria (Rutina Nocturna)
+
+When the night's Yahoo Finance ingestion into PostgreSQL has finished, **double-click
+`Ejecutar_Shadow.bat`** in the project root. That is the whole routine. It:
+- moves to the project folder;
+- runs `python scripts\eod_shadow.py --ticker NVDA --date latest`;
+- runs `python scripts\check_shadow_health.py`;
+- keeps the window open (`pause`) so you can read the PIT table and the health report.
+
+`Ejecutar_Shadow.ps1` does the same in PowerShell, and prints an error in red if a script exits
+with a non-zero code, for example when the night's bars are not in the database yet. Run it with
+right-click → *Run with PowerShell*, or with
+`powershell -ExecutionPolicy Bypass -File .\Ejecutar_Shadow.ps1`; a double-click on a `.ps1`
+file opens it in an editor.
+
+- **Virtual environment.** If you use a venv, uncomment the activation line in the script you
+  use: `call .venv\Scripts\activate.bat` in the `.bat`, `& .\.venv\Scripts\Activate.ps1` in the
+  `.ps1`.
+- **Project path.** The path `D:\Proyectos Quants\Research-Finance\Probability Integral Transform`
+  is written into both scripts. If the folder moves, edit it there.
+- **A missed night.** The launchers always use `--date latest`. Run a missed session by hand
+  with `--date YYYY-MM-DD`; the health check prints the exact command.
 
 *Future phase:* scheduled live runs at 09:35 and 16:05 New York time need a real-time data
 provider. The v3.10 version is under tag `v3.10-shadow-production`.
