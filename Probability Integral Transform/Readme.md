@@ -6,7 +6,7 @@ project builds Monte Carlo OHLC forecasts with an EGARCH model, an intraday open
 Brownian bridge. It then evaluates them with the **Probability Integral Transform (PIT)**: if a
 forecast density is correct, `u = F̂(realized)` is i.i.d. Uniform(0,1).
 
-## Status (2026-12-02, v3.11.1; last run RUN-006)
+## Status (2026-12-04, v3.11.2; last run RUN-006)
 
 | Component | State |
 |-----------|-------|
@@ -104,6 +104,8 @@ Probability Integral Transform/
 ├── Readme.md
 ├── Ejecutar_Shadow.bat         # nightly one-click launcher: eod_shadow.py + check_shadow_health.py (v3.11.1)
 ├── Ejecutar_Shadow.ps1         # the same in PowerShell, with errors shown in red
+├── requirements.txt            # pinned Python 3.13 dependencies for .venv (v3.11.2)
+├── .venv/                      # project virtual environment, Python 3.13 (git-ignored)
 ├── .gitignore                  # blocks .env, keys, raw data, logs/; re-includes results/ tables and figures
 ├── .env                        # DB credentials (git-ignored, never commit)
 ├── notebooks/
@@ -151,8 +153,16 @@ Probability Integral Transform/
 
 ## Running
 
-Requirements: Python 3.11+, `numpy pandas scipy matplotlib statsmodels arch sqlalchemy
-psycopg2-binary python-dotenv nbformat pytest` (`exchange_calendars` optional, used only by a test).
+Requirements: Python 3.13 in a project virtual environment `.venv`, with the pinned versions of
+`requirements.txt` (`numpy pandas scipy statsmodels arch sqlalchemy psycopg2-binary python-dotenv
+matplotlib nbformat ipykernel pytest`; `exchange_calendars` optional, used only by a test):
+
+```
+py -3.13 -m venv .venv
+.venv\Scripts\python.exe -m pip install -r requirements.txt
+.venv\Scripts\activate.bat                    # or .venv\Scripts\Activate.ps1 in PowerShell
+```
+
 Create `.env` with `DB_USER, DB_PASS, DB_HOST, DB_PORT, DB_NAME`, pointing to a PostgreSQL database
 with a `public.stock_bars_1m` table (`symbol, bar_time_utc, market_session, open, high, low, close,
 volume`).
@@ -233,9 +243,10 @@ right-click → *Run with PowerShell*, or with
 `powershell -ExecutionPolicy Bypass -File .\Ejecutar_Shadow.ps1`; a double-click on a `.ps1`
 file opens it in an editor.
 
-- **Virtual environment.** If you use a venv, uncomment the activation line in the script you
-  use: `call .venv\Scripts\activate.bat` in the `.bat`, `& .\.venv\Scripts\Activate.ps1` in the
-  `.ps1`.
+- **Virtual environment.** Since v3.11.2 both launchers activate `.venv` (see *Running*). If it
+  is missing, they print the commands that create it and stop. They also set `PYTHONUTF8=1`, so
+  the scripts' accents and symbols (⚠️, 📈) never raise `UnicodeEncodeError` on a cp1252 console
+  or when the output is redirected.
 - **Project path.** The path `D:\Proyectos Quants\Research-Finance\Probability Integral Transform`
   is written into both scripts. If the folder moves, edit it there.
 - **A missed night.** The launchers always use `--date latest`. Run a missed session by hand

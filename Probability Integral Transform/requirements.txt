@@ -1,0 +1,22 @@
+# PIT - Python 3.13 dependencies (pinned to the versions validated in production).
+# Install:  .venv\Scripts\python.exe -m pip install -r requirements.txt
+
+# Core numerics / models
+numpy==2.2.6
+pandas==2.3.3
+scipy==1.17.1
+statsmodels==0.14.6
+arch==8.0.0
+
+# Database (PostgreSQL via SQLAlchemy + psycopg2) and .env credentials
+SQLAlchemy==2.0.50
+psycopg2-binary==2.9.12
+python-dotenv==1.2.1
+
+# Plots and notebooks
+matplotlib==3.9.2
+nbformat==5.11.0
+ipykernel==6.29.5
+
+# Tests
+pytest==9.1.1

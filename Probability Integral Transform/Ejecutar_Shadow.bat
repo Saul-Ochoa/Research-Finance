@@ -10,8 +10,19 @@ if errorlevel 1 (
     exit /b 1
 )
 
-REM Virtual environment: uncomment the next line if you use one.
-REM call .venv\Scripts\activate.bat
+REM Virtual environment (Python 3.13). Create it with:
+REM   py -3.13 -m venv .venv
+REM   .venv\Scripts\python.exe -m pip install -r requirements.txt
+if not exist ".venv\Scripts\activate.bat" (
+    echo [ERROR] No se encontro el entorno virtual .venv en la carpeta del proyecto.
+    echo         Crealo con: py -3.13 -m venv .venv
+    echo         y luego:    .venv\Scripts\python.exe -m pip install -r requirements.txt
+    pause
+    exit /b 1
+)
+call .venv\Scripts\activate.bat
+REM UTF-8 output so the scripts' accents and symbols never crash on cp1252.
+set PYTHONUTF8=1
 
 echo ============================================================
 echo  PIT - Shadow nocturno (D-042)   %date% %time%

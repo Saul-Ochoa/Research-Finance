@@ -20,8 +20,19 @@ try {
     exit 1
 }
 
-# Virtual environment: uncomment the next line if you use one.
-# & .\.venv\Scripts\Activate.ps1
+# Virtual environment (Python 3.13). Create it with:
+#   py -3.13 -m venv .venv
+#   .venv\Scripts\python.exe -m pip install -r requirements.txt
+if (-not (Test-Path -LiteralPath '.\.venv\Scripts\Activate.ps1')) {
+    Write-Host '[ERROR] No se encontro el entorno virtual .venv en la carpeta del proyecto.' -ForegroundColor Red
+    Write-Host '        Crealo con: py -3.13 -m venv .venv' -ForegroundColor Red
+    Write-Host '        y luego:    .venv\Scripts\python.exe -m pip install -r requirements.txt' -ForegroundColor Red
+    Wait-Cierre
+    exit 1
+}
+& .\.venv\Scripts\Activate.ps1
+# UTF-8 output so the scripts' accents and symbols never crash on cp1252.
+$env:PYTHONUTF8 = '1'
 
 if (-not (Get-Command python -ErrorAction SilentlyContinue)) {
     Write-Host '[ERROR] No se encontro "python" en el PATH (venv sin activar?).' -ForegroundColor Red
